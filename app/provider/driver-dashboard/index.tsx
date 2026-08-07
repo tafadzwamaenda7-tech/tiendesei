@@ -13,6 +13,8 @@ import Colors, { SemanticColors } from '../../../src/theme/colors';
 import { useApp } from '../../../src/store/AppContext';
 import { RoleSwitcher } from '../../../src/components/RoleSwitcher';
 import { formatBlockedUntil } from '../../../src/services/driverSafety';
+import { useDemoStore } from '../../../src/store/demoStore';
+import type { Driver, RideBooking } from '../../../src/types';
 
 const rideRequests = [
   {
@@ -55,16 +57,36 @@ export default function DriverDashboard() {
   const safeBack = useSafeBack();
   const { user, driverVerification, isDriverBlocked, getDriverBlockInfo, sobrietyChecks } =
     useApp();
-  const [isOnline, setIsOnline] = useState(true);
-  const [rides, setRides] = useState(rideRequests);
+  const { state, toggleDriverStatus, updateRideStatus, deleteRideBooking } = useDemoStore();
+  
+  // Get driver data from store
+  const driverData = state.drivers?.[0] || null;
+  const rideBookings = state.rideBookings || [];
+  
+  // Filter rides for this driver (in demo, show all available rides)
+  const availableRides = rideBookings.filter((r: RideBooking) => r.status === 'pending');
+  
+  const [isOnline, setIsOnline] = useState(driverData?.available ?? true);
   const [loading, setLoading] = useState(true);
 
   const blockInfo = getDriverBlockInfo();
   const blocked = isDriverBlocked();
 
-  const handleToggleOnline = () => {
+  const handleToggleOnline = async () => {
     if (blocked) return;
-    setIsOnline(!isOnline);
+    const newStatus = !isOnline;
+    setIsOnline(newStatus);
+    if (driverData?.id) {
+      await toggleDriverStatus(driverData.id, newStatus);
+    }
+  };
+
+  const handleAcceptRide = async (rideId: string) => {
+    await updateRideStatus(rideId, 'accepted');
+  };
+
+  const handleDeclineRide = async (rideId: string) => {
+    await deleteRideBooking(rideId);
   };
 
   useEffect(() => {
@@ -299,58 +321,68 @@ export default function DriverDashboard() {
         {/* ── RIDE REQUESTS LIST ── */}
         <View style={s.section}>
           <View style={s.sectionHeader}>
-            <Text style={s.sectionTitle}>Incoming Requests ({rides.length})</Text>
+            <Text style={s.sectionTitle}>Incoming Requests ({availableRides.length})</Text>
           </View>
-          {rides.map((ride, i) => (
-            <View key={i} style={s.card}>
-              <View style={[s.cardAccent, { backgroundColor: SemanticColors.ride }]} />
-              <View style={s.rideTop}>
-                <View style={s.riderInfo}>
-                  <View style={[s.riderAvatar, { backgroundColor: SemanticColors.rideLight }]}>
-                    <Text style={[s.riderInitial, { color: SemanticColors.ride }]}>
-                      {ride.rider.charAt(0)}
-                    </Text>
-                  </View>
-                  <View>
-                    <Text style={s.riderName}>{ride.rider}</Text>
-                    <View style={s.ratingRow}>
-                      <Icon name="star" size={12} color={Colors.star} />
-                      <Text style={s.riderRating}>{ride.rating}</Text>
+          {availableRides.length === 0 ? (
+            <View style={[s.card, s.emptyState]}>
+              <Icon name="car-outline" size={48} color={Colors.textTertiary} />
+              <Text style={s.emptyTitle}>No Ride Requests</Text>
+              <Text style={s.emptySubtitle}>
+                {isOnline ? 'Requests will appear here when nearby riders book a ride.' : 'Go online to start receiving ride requests.'}
+              </Text>
+            </View>
+          ) : (
+            availableRides.map((ride: RideBooking, i: number) => (
+              <View key={ride.id || i} style={s.card}>
+                <View style={[s.cardAccent, { backgroundColor: SemanticColors.ride }]} />
+                <View style={s.rideTop}>
+                  <View style={s.riderInfo}>
+                    <View style={[s.riderAvatar, { backgroundColor: SemanticColors.rideLight }]}>
+                      <Text style={[s.riderInitial, { color: SemanticColors.ride }]}>
+                        {(ride.user?.name || 'Rider').charAt(0)}
+                      </Text>
+                    </View>
+                    <View>
+                      <Text style={s.riderName}>{ride.user?.name || 'Rider'}</Text>
+                      <View style={s.ratingRow}>
+                        <Icon name="star" size={12} color={Colors.star} />
+                        <Text style={s.riderRating}>{ride.user?.rating || '4.8'}</Text>
+                      </View>
                     </View>
                   </View>
+                  <Text style={s.rideEarnings}>${(ride.estimatedFare || 0).toFixed(2)}</Text>
                 </View>
-                <Text style={s.rideEarnings}>{ride.earnings}</Text>
-              </View>
-              <View style={s.routeContainer}>
-                <View style={s.routePoint}>
-                  <View style={[s.routeDot, { backgroundColor: Colors.success }]} />
-                  <Text style={s.routeText}>{ride.pickup}</Text>
+                <View style={s.routeContainer}>
+                  <View style={s.routePoint}>
+                    <View style={[s.routeDot, { backgroundColor: Colors.success }]} />
+                    <Text style={s.routeText}>{ride.pickupLocation?.address || 'Pickup location'}</Text>
+                  </View>
+                  <View style={s.routeLine} />
+                  <View style={s.routePoint}>
+                    <View style={[s.routeDot, { backgroundColor: Colors.warning }]} />
+                    <Text style={s.routeText}>{ride.dropoffLocation?.address || 'Dropoff location'}</Text>
+                  </View>
                 </View>
-                <View style={s.routeLine} />
-                <View style={s.routePoint}>
-                  <View style={[s.routeDot, { backgroundColor: Colors.warning }]} />
-                  <Text style={s.routeText}>{ride.dropoff}</Text>
+                <View style={s.rideActions}>
+                  <Button
+                    title="Decline"
+                    variant="ghost"
+                    size="small"
+                    fullWidth={false}
+                    onPress={() => handleDeclineRide(ride.id)}
+                    style={s.declineBtn}
+                  />
+                  <Button
+                    title="Accept Ride"
+                    variant="primary"
+                    size="small"
+                    fullWidth={false}
+                    onPress={() => handleAcceptRide(ride.id)}
+                  />
                 </View>
               </View>
-              <View style={s.rideActions}>
-                <Button
-                  title="Decline"
-                  variant="ghost"
-                  size="small"
-                  fullWidth={false}
-                  onPress={() => setRides((prev) => prev.filter((r) => r.id !== ride.id))}
-                  style={s.declineBtn}
-                />
-                <Button
-                  title="Accept Ride"
-                  variant="primary"
-                  size="small"
-                  fullWidth={false}
-                  onPress={() => setRides((prev) => prev.filter((r) => r.id !== ride.id))}
-                />
-              </View>
-            </View>
-          ))}
+            ))
+          )}
         </View>
 
         {/* ── VEHICLE CARD WITH IMAGE ── */}
@@ -894,6 +926,24 @@ const s = StyleSheet.create({
     ...Typography.caption1,
     color: Colors.textTertiary,
     marginTop: Spacing.xxxs,
+  },
+  emptyState: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: Spacing.xl * 2,
+  },
+  emptyTitle: {
+    ...Typography.title3,
+    color: Colors.textPrimary,
+    marginTop: Spacing.m,
+    fontWeight: '600',
+  },
+  emptySubtitle: {
+    ...Typography.body,
+    color: Colors.textSecondary,
+    textAlign: 'center',
+    marginTop: Spacing.s,
+    paddingHorizontal: Spacing.l,
   },
   bottomSpacer: {
     height: 100,

@@ -18,6 +18,7 @@ import { Typography } from '../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../src/theme/spacing';
 import { Icon } from '../../src/components/Icon';
 import { useApp } from '../../src/store/AppContext';
+import { useDemoStore } from '../../src/store/demoStore';
 import { haptics } from '../../src/utils/haptics';
 import {
   calculateRideEstimate,
@@ -65,6 +66,7 @@ export default function RideBookingScreen() {
     poolSavings?: string;
   }>();
   const { walletBalance, activeRide, setActiveRide } = useApp();
+  const { createRideBooking } = useDemoStore();
   const [pickup, setPickup] = useState(params.pickup ?? '123 Main St, Harare');
   const [dropoff, setDropoff] = useState(params.dropoff ?? '');
   const [passengers, setPassengers] = useState(1);
@@ -119,39 +121,44 @@ export default function RideBookingScreen() {
     );
   }, [dropoff]);
 
-  const handleBook = useCallback(() => {
+  const handleBook = useCallback(async () => {
     if (!dropoff.trim() || !estimate) return;
     haptics.impact('medium');
 
-    const ride = {
-      id: `RIDE-${Date.now().toString(36).toUpperCase()}`,
-      status: 'searching' as const,
-      vehicleId: estimate.vehicle.category,
-      pickup,
-      dropoff,
-      stops: [],
-      fare: { usd: fareUsd, zig: Math.round(fareUsd * 36) },
-      driver: null,
-      etaSeconds: estimate.etaMinutes * 60,
-      distanceKm: estimate.distanceKm,
-      createdAt: new Date().toISOString(),
-      favorite: false,
-      preferences: { wheelchair: false, childSeat: false, quietRide: false },
-      insurance: false,
-      billingType: 'wallet' as const,
-      trafficLevel: 'moderate' as const,
-      altRoutes: [],
-    };
-    setActiveRide(ride);
-    setIsSearching(true);
-    setTimeout(() => {
-      setIsSearching(false);
-      router.push({
-        pathname: '/ride/driver-offers',
-        params: { pickup, dropoff },
-      } as never);
-    }, 2000);
-  }, [dropoff, pickup, estimate, fareUsd, setActiveRide, router]);
+    try {
+      const ride = await createRideBooking({
+        id: `RIDE-${Date.now().toString(36).toUpperCase()}`,
+        status: 'searching',
+        vehicleId: estimate.vehicle.category,
+        pickup,
+        dropoff,
+        stops: [],
+        fare: { usd: fareUsd, zig: Math.round(fareUsd * 36) },
+        driver: null,
+        etaSeconds: estimate.etaMinutes * 60,
+        distanceKm: estimate.distanceKm,
+        createdAt: new Date().toISOString(),
+        favorite: false,
+        preferences: { wheelchair: false, childSeat: false, quietRide: false },
+        insurance: false,
+        billingType: 'wallet',
+        trafficLevel: 'moderate',
+        altRoutes: [],
+      });
+      
+      setActiveRide(ride);
+      setIsSearching(true);
+      setTimeout(() => {
+        setIsSearching(false);
+        router.push({
+          pathname: '/ride/driver-offers',
+          params: { pickup, dropoff },
+        } as never);
+      }, 2000);
+    } catch (error) {
+      console.error('Failed to create ride booking:', error);
+    }
+  }, [dropoff, pickup, estimate, fareUsd, setActiveRide, router, createRideBooking]);
 
   const handleShareRide = useCallback(() => {
     haptics.selection();
