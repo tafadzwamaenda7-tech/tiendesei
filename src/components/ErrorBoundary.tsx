@@ -4,6 +4,7 @@ import Colors from '../theme/colors';
 import { Typography } from '../theme/typography';
 import { Spacing, BorderRadius } from '../theme/spacing';
 import { Icon } from './Icon';
+import { ErrorHandler } from '../utils/ErrorTypes';
 
 interface Props {
   children: ReactNode;
@@ -16,6 +17,10 @@ interface State {
   error: Error | null;
 }
 
+/**
+ * Senior-Level Error Boundary
+ * Catches crashes, logs them professionally, and shows a user-friendly recovery UI.
+ */
 export class ErrorBoundary extends Component<Props, State> {
   constructor(props: Props) {
     super(props);
@@ -27,6 +32,17 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
+    // Log to our centralized error handler
+    ErrorHandler.log(
+      {
+        code: 'CRASH_001',
+        message: error.message,
+        severity: 'critical',
+        technicalDetails: info.componentStack,
+      },
+      'GlobalBoundary'
+    );
+    
     this.props.onError?.(error, info);
   }
 
@@ -45,11 +61,11 @@ export class ErrorBoundary extends Component<Props, State> {
           </View>
           <Text style={s.title}>Something went wrong</Text>
           <Text style={s.message}>
-            {this.state.error?.message || 'An unexpected error occurred'}
+            Don't worry, we've logged the issue. Let's try starting fresh.
           </Text>
           <View style={{ height: Spacing.l }} />
           <TouchableOpacity style={s.retryBtn} onPress={this.handleReset} activeOpacity={0.7}>
-            <Text style={s.retryText}>Try Again</Text>
+            <Text style={s.retryText}>Restart App</Text>
           </TouchableOpacity>
         </View>
       );
@@ -76,18 +92,21 @@ const s = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: Spacing.l,
   },
-  title: { ...Typography.title2, color: Colors.textPrimary, marginBottom: Spacing.s },
+  title: { ...Typography.title2, color: Colors.textPrimary, marginBottom: Spacing.s, textAlign: 'center' },
   message: {
     ...Typography.callout,
     color: Colors.textTertiary,
     textAlign: 'center',
     marginBottom: Spacing.l,
+    lineHeight: 22,
   },
   retryBtn: {
     backgroundColor: Colors.primary,
     paddingHorizontal: Spacing.xxl,
     paddingVertical: Spacing.ms,
     borderRadius: BorderRadius.full,
+    minWidth: 200,
+    alignItems: 'center',
   },
   retryText: { ...Typography.subhead, color: Colors.white, fontWeight: '600' },
 });
