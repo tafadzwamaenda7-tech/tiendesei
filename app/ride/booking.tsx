@@ -30,6 +30,12 @@ import {
 import { findNearbyDrivers } from '../../src/services/geohash';
 import { calculateSurge, getTimeOfDay } from '../../src/services/surgePricing';
 import { mockDrivers } from '../../src/data/mockData';
+import {
+  calculateRidePlusFare,
+  validateRidePlusFeasibility,
+  RidePlusConfig,
+  RidePlusMode,
+} from '../../src/engine/ServiceOrchestrationEngine';
 
 const { width: W } = Dimensions.get('window');
 const PAD = Spacing.m;
@@ -73,6 +79,8 @@ export default function RideBookingScreen() {
   const [weight, setWeight] = useState(0);
   const [isSearching, setIsSearching] = useState(false);
   const [showShareOptions, setShowShareOptions] = useState(false);
+  const [ridePlusMode, setRidePlusMode] = useState<RidePlusMode>("STANDARD");
+  const [ridePlusConfig, setRidePlusConfig] = useState<RidePlusConfig | null>(null);
 
   const distance = useMemo(() => (dropoff.trim() ? 5 + Math.random() * 10 : 0), [dropoff]);
   const duration = useMemo(() => distance * 3 + 5, [distance]);
@@ -97,6 +105,17 @@ export default function RideBookingScreen() {
 
   const pooledFareUsd = params.fare ? parseFloat(params.fare) : null;
   const isPooled = params.pooled === '1' && pooledFareUsd != null;
+  
+  // Ride+ Orchestration Logic
+  const ridePlusFare = useMemo(() => {
+    if (ridePlusMode === "STANDARD" || !estimate) return null;
+    const config: RidePlusConfig = { mode: ridePlusMode };
+    const feasible = validateRidePlusFeasibility(distance, config);
+    if (!feasible.feasible) return null;
+    return calculateRidePlusFare(distance, config, 0.5); // Mock demand
+  }, [ridePlusMode, distance, estimate]);
+
+  const finalFareUsd = ridePlusFare ? ridePlusFare.total : fareUsd;
   const fareUsd = isPooled ? pooledFareUsd! : (estimate?.adjustedFare ?? 0);
 
   const poolMatches = useMemo(() => {
@@ -133,7 +152,7 @@ export default function RideBookingScreen() {
         pickup,
         dropoff,
         stops: [],
-        fare: { usd: fareUsd, zig: Math.round(fareUsd * 36) },
+        fare: { usd: finalFareUsd, zig: Math.round(finalFareUsd * 36) },
         driver: null,
         etaSeconds: estimate.etaMinutes * 60,
         distanceKm: estimate.distanceKm,
