@@ -4,6 +4,7 @@ import { useFonts } from 'expo-font';
 import { View, ActivityIndicator } from 'react-native';
 import { AppProvider } from '../src/store/AppContext';
 import { ErrorBoundary } from '../src/components/ErrorBoundary';
+import { DemoProvider } from '../src/store/demoStore';
 import {
   Inter_400Regular,
   Inter_500Medium,
@@ -40,8 +41,9 @@ export default function RootLayout() {
   return (
     <ErrorBoundary>
       <AppProvider>
-        <StatusBar style="dark" />
-        <Stack screenOptions={{ headerShown: false }}>
+        <DemoProvider>
+          <StatusBar style="dark" />
+          <Stack screenOptions={{ headerShown: false }}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="ride/index" options={{ presentation: 'fullScreenModal' }} />
           <Stack.Screen name="ride/service-selection" options={{ presentation: 'card' }} />
@@ -150,6 +152,7 @@ export default function RootLayout() {
           <Stack.Screen name="kyc/index" options={{ presentation: 'card' }} />
           <Stack.Screen name="master-order/index" options={{ presentation: 'card' }} />
         </Stack>
+        </DemoProvider>
       </AppProvider>
     </ErrorBoundary>
   );

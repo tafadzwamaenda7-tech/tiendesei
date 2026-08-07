@@ -19,6 +19,7 @@ import { Icon } from '../../src/components/Icon';
 import { SkeletonLoader } from '../../src/components/SkeletonLoader';
 import { UnifiedSearchBar } from '../../src/components/UnifiedSearchBar';
 import { useApp } from '../../src/store/AppContext';
+import { useDemoStore } from '../../src/store/demoStore';
 import { haptics } from '../../src/utils/haptics';
 
 const { width: W } = Dimensions.get('window');
@@ -111,6 +112,7 @@ export default function EatScreen() {
   const router = useRouter();
   const safeBack = useSafeBack();
   const { cartCount } = useApp();
+  const { restaurants, orders, addOrder } = useDemoStore();
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
 
@@ -236,7 +238,7 @@ export default function EatScreen() {
         <View style={s.section}>
           <Text style={s.sectionTitle}>Nearby restaurants</Text>
           <View style={s.restaurantGrid}>
-            {RESTAURANTS.map((r) => (
+            {restaurants.map((r) => (
               <TouchableOpacity
                 key={r.id}
                 style={s.restaurantCard}

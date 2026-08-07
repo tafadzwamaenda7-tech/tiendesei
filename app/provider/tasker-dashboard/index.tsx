@@ -12,6 +12,8 @@ import { StatusBadge } from '../../../src/components/Badge';
 import Colors, { SemanticColors } from '../../../src/theme/colors';
 import { useApp } from '../../../src/store/AppContext';
 import { RoleSwitcher } from '../../../src/components/RoleSwitcher';
+import { useDemoStore } from '../../../src/store/demoStore';
+import type { Task, Tasker } from '../../../src/types';
 
 const activeTasks = [
   { id: '#TSK-298', title: 'Furniture Assembly', client: 'Peter M.', progress: 60, eta: '45 min' },
@@ -64,14 +66,38 @@ export default function TaskerDashboard() {
   const router = useRouter();
   const safeBack = useSafeBack();
   const { user } = useApp();
-  const [tasks, setTasks] = useState(activeTasks);
-  const [nearbyTasks, setNearbyTasks] = useState(availableTasks);
+  const { state, updateTaskStatus, createTask } = useDemoStore();
+  
+  // Get task data from store
+  const tasksFromStore = state.tasks || [];
+  const activeTasksData = tasksFromStore.filter((t: Task) => ['in_progress', 'assigned'].includes(t.status));
+  const availableTasksData = tasksFromStore.filter((t: Task) => t.status === 'posted');
+  
+  const [tasks, setTasks] = useState<Task[]>(activeTasksData);
+  const [nearbyTasks, setNearbyTasks] = useState<Task[]>(availableTasksData);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const timer = setTimeout(() => setLoading(false), 600);
     return () => clearTimeout(timer);
   }, []);
+
+  const handleUpdateTaskStatus = async (taskId: string) => {
+    const task = tasks.find(t => t.id === taskId);
+    if (!task) return;
+    
+    const newProgress = Math.min(task.progress + 10, 100);
+    const newStatus = newProgress >= 100 ? 'completed' : 'in_progress';
+    
+    await updateTaskStatus(taskId, newStatus);
+    setTasks(prev => prev.map(t => t.id === taskId ? { ...t, progress: newProgress } : t).filter(t => t.progress < 100));
+  };
+
+  const handleAcceptTask = async (task: Task) => {
+    await updateTaskStatus(task.id, 'assigned');
+    setNearbyTasks(prev => prev.filter(t => t.id !== task.id));
+    setTasks(prev => [...prev, { ...task, status: 'in_progress', progress: 0 }]);
+  };
 
   if (loading) {
     return (
@@ -172,16 +198,16 @@ export default function TaskerDashboard() {
           <View style={s.section}>
             <Text style={s.sectionTitle}>Active Tasks</Text>
             {tasks.map((task, i) => (
-              <View key={i} style={s.card}>
+              <View key={task.id} style={s.card}>
                 <View style={[s.cardAccent, { backgroundColor: SemanticColors.errands }]} />
                 <View style={s.activeTop}>
                   <View>
                     <Text style={s.activeTitle}>{task.title}</Text>
-                    <Text style={s.activeClient}>Client: {task.client}</Text>
+                    <Text style={s.activeClient}>Client: {task.clientName || task.user?.name || 'Client'}</Text>
                   </View>
                   <View style={s.etaBadge}>
                     <Icon name="time" size={14} color={Colors.warning} />
-                    <Text style={s.etaText}>{task.eta}</Text>
+                    <Text style={s.etaText}>{task.estimatedDuration || '30 min'}</Text>
                   </View>
                 </View>
                 <View style={s.progressTrack}>
@@ -189,30 +215,20 @@ export default function TaskerDashboard() {
                     style={[
                       s.progressFill,
                       {
-                        width: `${task.progress}%` as any,
+                        width: `${task.progress || 0}%` as any,
                         backgroundColor: SemanticColors.errands,
                       },
                     ]}
                   />
                 </View>
                 <View style={s.activeBottom}>
-                  <Text style={s.progressLabel}>{task.progress}% Complete</Text>
+                  <Text style={s.progressLabel}>{task.progress || 0}% Complete</Text>
                   <Button
                     title="Update Status"
                     variant="outline"
                     size="small"
                     fullWidth={false}
-                    onPress={() => {
-                      setTasks((prev) =>
-                        prev
-                          .map((t) => {
-                            if (t.id !== task.id) return t;
-                            const next = Math.min(t.progress + 10, 100);
-                            return { ...t, progress: next };
-                          })
-                          .filter((t) => t.progress < 100)
-                      );
-                    }}
+                    onPress={() => handleUpdateTaskStatus(task.id)}
                   />
                 </View>
               </View>
@@ -223,44 +239,52 @@ export default function TaskerDashboard() {
         <View style={s.section}>
           <View style={s.sectionHeader}>
             <Text style={s.sectionTitle}>Nearby Tasks</Text>
-            <TouchableOpacity
-              onPress={() => router.push('/provider/tasker-dashboard/tasks' as any)}
-            >
+            <TouchableOpacity onPress={() => router.push('/provider/tasker-dashboard/tasks' as any)}>
               <Text style={s.seeAll}>See All</Text>
             </TouchableOpacity>
           </View>
-          {nearbyTasks.map((task, i) => (
-            <View key={i} style={s.card}>
-              <View style={[s.cardAccent, { backgroundColor: SemanticColors.errands }]} />
-              <View style={s.taskTop}>
-                <View>
-                  <Text style={s.taskTitle}>{task.title}</Text>
-                  <Text style={s.taskClient}>{task.client}</Text>
-                </View>
-                <StatusBadge status={task.urgency === 'High' ? 'urgent' : 'posted'} />
-              </View>
-              <View style={s.taskMeta}>
-                <View style={s.taskMetaItem}>
-                  <Icon name="location" size={14} color={Colors.textTertiary} />
-                  <Text style={s.taskMetaText}>{task.location}</Text>
-                </View>
-                <View style={s.taskMetaItem}>
-                  <Icon name="navigate" size={14} color={Colors.textTertiary} />
-                  <Text style={s.taskMetaText}>{task.distance}</Text>
-                </View>
-              </View>
-              <View style={s.taskBottom}>
-                <Text style={s.taskEarnings}>{task.earnings}</Text>
-                <Button
-                  title="Accept"
-                  variant="primary"
-                  size="small"
-                  fullWidth={false}
-                  onPress={() => setNearbyTasks((prev) => prev.filter((t) => t.id !== task.id))}
-                />
-              </View>
+          {nearbyTasks.length === 0 ? (
+            <View style={[s.card, s.emptyState]}>
+              <Icon name="clipboard-outline" size={48} color={Colors.textTertiary} />
+              <Text style={s.emptyTitle}>No Available Tasks</Text>
+              <Text style={s.emptySubtitle}>Check back later for new task opportunities in your area.</Text>
             </View>
-          ))}
+          ) : (
+            nearbyTasks.map((task) => (
+              <View key={task.id} style={s.card}>
+                <View style={[s.cardAccent, { backgroundColor: SemanticColors.errands }]} />
+                <View style={s.taskTop}>
+                  <View>
+                    <Text style={s.taskTitle}>{task.title}</Text>
+                    <Text style={s.taskClient}>{task.clientName || task.user?.name || 'Client'}</Text>
+                  </View>
+                  <StatusBadge status={task.priority === 'high' ? 'urgent' : 'posted'} />
+                </View>
+                <View style={s.taskMeta}>
+                  <View style={s.taskMetaItem}>
+                    <Icon name="location" size={14} color={Colors.textTertiary} />
+                    <Text style={s.taskMetaText}>{task.location?.address || task.location || 'Location TBD'}</Text>
+                  </View>
+                  {task.estimatedDistance && (
+                    <View style={s.taskMetaItem}>
+                      <Icon name="navigate" size={14} color={Colors.textTertiary} />
+                      <Text style={s.taskMetaText}>{task.estimatedDistance}</Text>
+                    </View>
+                  )}
+                </View>
+                <View style={s.taskBottom}>
+                  <Text style={s.taskEarnings}>${(task.budget || 0).toFixed(2)}</Text>
+                  <Button
+                    title="Accept"
+                    variant="primary"
+                    size="small"
+                    fullWidth={false}
+                    onPress={() => handleAcceptTask(task)}
+                  />
+                </View>
+              </View>
+            ))
+          )}
         </View>
 
         <View style={s.section}>
@@ -531,6 +555,24 @@ const s = StyleSheet.create({
   historyAmount: {
     ...Typography.headline,
     color: Colors.success,
+  },
+  emptyState: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: Spacing.xl * 2,
+  },
+  emptyTitle: {
+    ...Typography.title3,
+    color: Colors.textPrimary,
+    marginTop: Spacing.m,
+    fontWeight: '600',
+  },
+  emptySubtitle: {
+    ...Typography.body,
+    color: Colors.textSecondary,
+    textAlign: 'center',
+    marginTop: Spacing.s,
+    paddingHorizontal: Spacing.l,
   },
   bottomSpacer: {
     height: 100,
