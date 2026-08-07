@@ -7,62 +7,42 @@ import { Typography } from '../../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../../src/theme/spacing';
 import { Icon } from '../../../src/components/Icon';
 import { SkeletonLoader, SkeletonCard } from '../../../src/components/SkeletonLoader';
+import { Button } from '../../../src/components/Button';
+import { StatusBadge } from '../../../src/components/Badge';
 import Colors, { SemanticColors } from '../../../src/theme/colors';
 import { useApp } from '../../../src/store/AppContext';
 import { RoleSwitcher } from '../../../src/components/RoleSwitcher';
-
-const availableJobs = [
-  {
-    id: 'JOB-101',
-    title: 'Store Assistant',
-    employer: 'OK Mart',
-    location: 'Borrowdale',
-    pay: '$12/hr',
-    type: 'Part-time',
-    urgency: 'Urgent',
-  },
-  {
-    id: 'JOB-102',
-    title: 'Delivery Rider',
-    employer: 'Tiendesei Eats',
-    location: 'City Centre',
-    pay: '$8/hr + tips',
-    type: 'Flexible',
-    urgency: 'Normal',
-  },
-  {
-    id: 'JOB-103',
-    title: 'Warehouse Packer',
-    employer: 'Zimbabwe Wholesale',
-    location: 'Msasa',
-    pay: '$10/hr',
-    type: 'Full-time',
-    urgency: 'Normal',
-  },
-];
-
-const myApplications = [
-  {
-    id: 'APP-01',
-    job: 'Store Assistant',
-    employer: 'OK Mart',
-    status: 'Interview',
-    date: 'Aug 2, 2026',
-  },
-  {
-    id: 'APP-02',
-    job: 'Delivery Rider',
-    employer: 'Tiendesei Eats',
-    status: 'Pending',
-    date: 'Jul 29, 2026',
-  },
-];
+import { useDemoStore } from '../../../src/store/demoStore';
+import type { Job, JobApplication } from '../../../src/types';
 
 export default function WorkerDashboard() {
   const router = useRouter();
   const safeBack = useSafeBack();
   const { user } = useApp();
+  const { state, createJobApplication } = useDemoStore();
+  
+  // Get jobs and applications from store
+  const jobsFromStore = state.jobs || [];
+  const applicationsFromStore = state.jobApplications || [];
+  
+  const [availableJobs, setAvailableJobs] = useState<Job[]>(jobsFromStore.filter((j: Job) => j.status === 'open'));
+  const [myApplications, setMyApplications] = useState<JobApplication[]>(applicationsFromStore);
   const [loading, setLoading] = useState(true);
+
+  const handleApplyForJob = async (job: Job) => {
+    const newApplication: JobApplication = {
+      id: `APP-${Date.now()}`,
+      jobId: job.id,
+      jobTitle: job.title,
+      employer: job.employer,
+      status: 'pending',
+      appliedAt: new Date().toISOString(),
+    };
+    
+    await createJobApplication(newApplication);
+    setMyApplications(prev => [...prev, newApplication]);
+    setAvailableJobs(prev => prev.filter(j => j.id !== job.id));
+  };
 
   useEffect(() => {
     const timer = setTimeout(() => setLoading(false), 600);
@@ -125,48 +105,69 @@ export default function WorkerDashboard() {
         </View>
 
         <Text style={s.sectionTitle}>Available Jobs</Text>
-        {availableJobs.map((job) => (
-          <TouchableOpacity key={job.id} style={s.jobCard} activeOpacity={0.7}>
-            <View style={s.jobTop}>
-              <View style={s.jobInfo}>
-                <Text style={s.jobTitle}>{job.title}</Text>
-                <Text style={s.jobEmployer}>{job.employer}</Text>
-              </View>
-              <View
-                style={[
-                  s.urgencyBadge,
-                  {
-                    backgroundColor:
-                      job.urgency === 'Urgent' ? Colors.errorLight : Colors.primarySurface,
-                  },
-                ]}
-              >
-                <Text
+        {availableJobs.length === 0 ? (
+          <View style={[s.jobCard, s.emptyState]}>
+            <Icon name="briefcase-outline" size={48} color={Colors.textTertiary} />
+            <Text style={s.emptyTitle}>No Available Jobs</Text>
+            <Text style={s.emptySubtitle}>Check back later for new opportunities.</Text>
+          </View>
+        ) : (
+          availableJobs.map((job) => (
+            <TouchableOpacity 
+              key={job.id} 
+              style={s.jobCard} 
+              activeOpacity={0.7}
+              onPress={() => handleApplyForJob(job)}
+            >
+              <View style={s.jobTop}>
+                <View style={s.jobInfo}>
+                  <Text style={s.jobTitle}>{job.title}</Text>
+                  <Text style={s.jobEmployer}>{job.employer}</Text>
+                </View>
+                <View
                   style={[
-                    s.urgencyText,
-                    { color: job.urgency === 'Urgent' ? Colors.error : Colors.primary },
+                    s.urgencyBadge,
+                    {
+                      backgroundColor:
+                        job.urgency === 'Urgent' ? Colors.errorLight : Colors.primarySurface,
+                    },
                   ]}
                 >
-                  {job.urgency}
-                </Text>
+                  <Text
+                    style={[
+                      s.urgencyText,
+                      { color: job.urgency === 'Urgent' ? Colors.error : Colors.primary },
+                    ]}
+                  >
+                    {job.urgency}
+                  </Text>
+                </View>
               </View>
-            </View>
-            <View style={s.jobMeta}>
-              <View style={s.jobMetaItem}>
-                <Icon name="location" size={12} color={Colors.textTertiary} />
-                <Text style={s.jobMetaText}>{job.location}</Text>
+              <View style={s.jobMeta}>
+                <View style={s.jobMetaItem}>
+                  <Icon name="location" size={12} color={Colors.textTertiary} />
+                  <Text style={s.jobMetaText}>{job.location}</Text>
+                </View>
+                <View style={s.jobMetaItem}>
+                  <Icon name="cash" size={12} color={Colors.textTertiary} />
+                  <Text style={s.jobMetaText}>{job.pay}</Text>
+                </View>
+                <View style={s.jobMetaItem}>
+                  <Icon name="time" size={12} color={Colors.textTertiary} />
+                  <Text style={s.jobMetaText}>{job.type}</Text>
+                </View>
               </View>
-              <View style={s.jobMetaItem}>
-                <Icon name="cash" size={12} color={Colors.textTertiary} />
-                <Text style={s.jobMetaText}>{job.pay}</Text>
-              </View>
-              <View style={s.jobMetaItem}>
-                <Icon name="time" size={12} color={Colors.textTertiary} />
-                <Text style={s.jobMetaText}>{job.type}</Text>
-              </View>
-            </View>
-          </TouchableOpacity>
-        ))}
+              <Button 
+                title="Apply Now" 
+                variant="primary" 
+                size="small" 
+                fullWidth
+                onPress={() => handleApplyForJob(job)}
+                style={{ marginTop: Spacing.s }}
+              />
+            </TouchableOpacity>
+          ))
+        )}
 
         <Text style={s.sectionTitle}>My Applications</Text>
         {myApplications.map((app) => (
@@ -267,4 +268,7 @@ const s = StyleSheet.create({
   appRight: { alignItems: 'flex-end' },
   appStatus: { fontSize: 12, fontWeight: '700' },
   appDate: { fontSize: 10, color: Colors.textTertiary, marginTop: 1 },
+  emptyState: { alignItems: 'center', paddingVertical: Spacing.xl },
+  emptyTitle: { fontSize: 16, fontWeight: '600', color: Colors.textPrimary, marginTop: Spacing.m },
+  emptySubtitle: { fontSize: 13, color: Colors.textTertiary, marginTop: Spacing.xs, textAlign: 'center' },
 });
