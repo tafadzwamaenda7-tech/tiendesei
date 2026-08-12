@@ -9,18 +9,7 @@ import { Icon, IconCircle } from '../../../src/components/Icon';
 import { SkeletonLoader, SkeletonCard } from '../../../src/components/SkeletonLoader';
 import { Button } from '../../../src/components/Button';
 import { Tag } from '../../../src/components/Badge';
-import { useApp } from '../../../src/store/AppContext';
-
-const MY_REQUEST = {
-  id: 'REQ-001',
-  pickup: '123 Main St, Harare',
-  dropoff: '456 High St, Harare',
-  distance: '8.7 km',
-  estimatedTime: '18 min',
-  maxBudget: 12.0,
-  status: 'active' as const,
-  createdAt: '10 min ago',
-};
+import { useApp, ActiveRide } from '../../../src/store/AppContext';
 
 interface Bid {
   id: string;
@@ -116,29 +105,138 @@ type SortMode = 'price' | 'eta' | 'rating';
 export default function BiddingScreen() {
   const router = useRouter();
   const safeBack = useSafeBack();
-  const { setActiveRide } = useApp();
+  const { activeRide, setActiveRide, createRideEscrow, dispatchCandidates } = useApp();
   const [loading, setLoading] = useState(true);
   const [sortBy, setSortBy] = useState<SortMode>('price');
   const [acceptedBid, setAcceptedBid] = useState<string | null>(null);
+  const [bids, setBids] = useState<Bid[]>(BIDS);
+
+  const request = {
+    id: activeRide?.id ?? 'REQ-001',
+    pickup: activeRide?.pickup ?? '123 Main St, Harare',
+    dropoff: activeRide?.dropoff ?? '456 High St, Harare',
+    distance: activeRide ? `${activeRide.distanceKm.toFixed(1)} km` : '8.7 km',
+    estimatedTime: activeRide
+      ? `${Math.max(1, Math.round(activeRide.etaSeconds / 60))} min`
+      : '18 min',
+    maxBudget: activeRide?.budgetUsd ?? 12.0,
+  };
 
   useEffect(() => {
     const timer = setTimeout(() => setLoading(false), 600);
+    const candidates = dispatchCandidates(request.id, 'ride');
+    if (candidates.length > 0) {
+      const mapped: Bid[] = candidates.map((c, i) => ({
+        id: c.providerId,
+        driverName: c.name,
+        driverInitials: c.name
+          .split(' ')
+          .map((w) => w[0])
+          .join('')
+          .slice(0, 2)
+          .toUpperCase(),
+        driverColor: [
+          SemanticColors.ride,
+          SemanticColors.eat,
+          SemanticColors.shop,
+          SemanticColors.errands,
+        ][i % 4],
+        rating: c.rating,
+        totalRides: 600 + i * 200,
+        vehicle: c.vehicle,
+        plate: `ACK ${4100 + i * 101}`,
+        price: Math.max(5, Math.round((request.maxBudget - i * 0.7) * 100) / 100),
+        eta: `${c.etaMinutes} min`,
+        distance: `${c.distanceKm.toFixed(1)} km`,
+        badges:
+          i === 0
+            ? ['Recommended', 'Fast Responder']
+            : i === 1
+              ? ['Top Rated']
+              : i === 2
+                ? ['Fastest Pickup']
+                : [],
+        isLowest: false,
+        isFastest: false,
+        isRecommended: i === 0,
+      }));
+      const minPrice = Math.min(...mapped.map((b) => b.price));
+      const minEta = Math.min(...mapped.map((b) => parseInt(b.eta)));
+      setBids(
+        mapped.map((b) => ({
+          ...b,
+          isLowest: b.price === minPrice,
+          isFastest: parseInt(b.eta) === minEta,
+        }))
+      );
+    }
     return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const sortedBids = [...BIDS].sort((a, b) => {
-    switch (sortBy) {
-      case 'eta':
-        return parseInt(a.eta) - parseInt(b.eta);
-      case 'rating':
-        return b.rating - a.rating;
-      case 'price':
-      default:
-        return a.price - b.price;
-    }
-  });
+  const sortedBids = [...bids]
+    .filter((b) => b.price <= request.maxBudget)
+    .sort((a, b) => {
+      switch (sortBy) {
+        case 'eta':
+          return parseInt(a.eta) - parseInt(b.eta);
+        case 'rating':
+          return b.rating - a.rating;
+        case 'price':
+        default:
+          return a.price - b.price;
+      }
+    });
 
-  const bestBid = sortedBids[0];
+  const confirmBid = () => {
+    const selected = bids.find((b) => b.id === acceptedBid);
+    if (!selected) return;
+    const rideId = activeRide?.id ?? `RIDE-${Date.now().toString(36).toUpperCase()}`;
+    const ride: ActiveRide = {
+      id: rideId,
+      status: 'payment_escrow_held',
+      vehicleId: activeRide?.vehicleId ?? 'sedan',
+      pickup: request.pickup,
+      dropoff: request.dropoff,
+      stops: [],
+      fare: { usd: selected.price, zig: Math.round(selected.price * 36) },
+      driver: {
+        name: selected.driverName,
+        initials: selected.driverInitials,
+        rating: selected.rating,
+        rides: selected.totalRides,
+        vehicle: selected.vehicle,
+        plate: selected.plate,
+        phone: '+263 77 000 0000',
+      },
+      etaSeconds: 240,
+      distanceKm: activeRide?.distanceKm ?? (parseFloat(request.distance) || 8.7),
+      createdAt: activeRide?.createdAt ?? new Date().toISOString(),
+      favorite: activeRide?.favorite ?? false,
+      preferences: activeRide?.preferences ?? {
+        wheelchair: false,
+        childSeat: false,
+        quietRide: false,
+      },
+      insurance: activeRide?.insurance ?? false,
+      billingType: activeRide?.billingType ?? 'wallet',
+      trafficLevel: activeRide?.trafficLevel ?? 'moderate',
+      altRoutes: activeRide?.altRoutes ?? [],
+      budgetUsd: request.maxBudget,
+      acceptedBidUsd: selected.price,
+    };
+    setActiveRide(ride);
+    createRideEscrow(
+      {
+        payeeId: `driver_${selected.id}`,
+        payeeName: selected.driverName,
+        role: 'driver',
+        amount: selected.price,
+      },
+      selected.price
+    );
+    router.push(`/ride/${rideId}`);
+  };
 
   if (loading) {
     return (
@@ -188,7 +286,9 @@ export default function BiddingScreen() {
                 <Text style={s.requestTitle}>Your Ride Request</Text>
                 <View style={s.requestStatus}>
                   <View style={s.statusDot} />
-                  <Text style={s.requestStatusText}>Active — {BIDS.length} bids</Text>
+                  <Text style={s.requestStatusText}>
+                    Active — {sortedBids.length} bids in budget
+                  </Text>
                 </View>
               </View>
               <TouchableOpacity style={s.editBtn} activeOpacity={0.7}>
@@ -204,25 +304,25 @@ export default function BiddingScreen() {
               </View>
               <View style={s.routeText}>
                 <Text style={s.routeLabel}>Pickup</Text>
-                <Text style={s.routeAddress}>{MY_REQUEST.pickup}</Text>
+                <Text style={s.routeAddress}>{request.pickup}</Text>
                 <View style={s.routeSpacer} />
                 <Text style={s.routeLabel}>Dropoff</Text>
-                <Text style={s.routeAddress}>{MY_REQUEST.dropoff}</Text>
+                <Text style={s.routeAddress}>{request.dropoff}</Text>
               </View>
             </View>
 
             <View style={s.requestMeta}>
               <View style={s.metaChip}>
                 <Icon name="map-outline" size={14} color={Colors.textTertiary} />
-                <Text style={s.metaText}>{MY_REQUEST.distance}</Text>
+                <Text style={s.metaText}>{request.distance}</Text>
               </View>
               <View style={s.metaChip}>
                 <Icon name="time-outline" size={14} color={Colors.textTertiary} />
-                <Text style={s.metaText}>{MY_REQUEST.estimatedTime}</Text>
+                <Text style={s.metaText}>{request.estimatedTime}</Text>
               </View>
               <View style={s.metaChip}>
                 <Icon name="cash-outline" size={14} color={Colors.textTertiary} />
-                <Text style={s.metaText}>Max ${MY_REQUEST.maxBudget.toFixed(2)}</Text>
+                <Text style={s.metaText}>Max ${request.maxBudget.toFixed(2)}</Text>
               </View>
             </View>
           </View>
@@ -251,8 +351,17 @@ export default function BiddingScreen() {
           {/* ── BID LIST ── */}
           <View style={s.bidsSection}>
             <Text style={s.sectionTitle}>
-              {BIDS.length} Bid{BIDS.length !== 1 ? 's' : ''} Available
+              {sortedBids.length} Bid{sortedBids.length !== 1 ? 's' : ''} Available
             </Text>
+            {sortedBids.length === 0 && (
+              <View style={s.noBidsCard}>
+                <Icon name="hourglass-outline" size={20} color={Colors.textTertiary} />
+                <Text style={s.noBidsText}>
+                  No bids within your ${request.maxBudget.toFixed(2)} budget yet — drivers are
+                  bidding.
+                </Text>
+              </View>
+            )}
 
             {sortedBids.map((bid, i) => {
               const isAccepted = acceptedBid === bid.id;
@@ -330,42 +439,12 @@ export default function BiddingScreen() {
           {/* ── ACCEPTED BID ACTIONS ── */}
           {acceptedBid &&
             (() => {
-              const selected = BIDS.find((b) => b.id === acceptedBid)!;
+              const selected = bids.find((b) => b.id === acceptedBid)!;
               return (
                 <View style={s.acceptedActions}>
                   <Button
-                    title="Confirm Ride"
-                    onPress={() => {
-                      const rideId = `RIDE-${Date.now().toString(36).toUpperCase()}`;
-                      setActiveRide({
-                        id: rideId,
-                        status: 'accepted',
-                        vehicleId: 'sedan',
-                        pickup: MY_REQUEST.pickup,
-                        dropoff: MY_REQUEST.dropoff,
-                        stops: [],
-                        fare: { usd: selected.price, zig: Math.round(selected.price * 36) },
-                        driver: {
-                          name: selected.driverName,
-                          initials: selected.driverInitials,
-                          rating: selected.rating,
-                          rides: selected.totalRides,
-                          vehicle: selected.vehicle,
-                          plate: selected.plate,
-                          phone: '+263 77 000 0000',
-                        },
-                        etaSeconds: 240,
-                        distanceKm: parseFloat(MY_REQUEST.distance) || 8.7,
-                        createdAt: new Date().toISOString(),
-                        favorite: false,
-                        preferences: { wheelchair: false, childSeat: false, quietRide: false },
-                        insurance: false,
-                        billingType: 'wallet',
-                        trafficLevel: 'moderate',
-                        altRoutes: [],
-                      });
-                      router.push(`/ride/${rideId}`);
-                    }}
+                    title="Confirm Ride & Secure Escrow"
+                    onPress={confirmBid}
                     variant="primary"
                     style={s.actionBtn}
                   />
@@ -375,6 +454,13 @@ export default function BiddingScreen() {
                     variant="outline"
                     style={s.actionBtn}
                   />
+                  <View style={s.escrowNote}>
+                    <Icon name="shield-checkmark-outline" size={14} color={SemanticColors.ride} />
+                    <Text style={s.escrowNoteText}>
+                      ${selected.price.toFixed(2)} will be held in escrow the moment you confirm —
+                      the driver is paid only after the trip.
+                    </Text>
+                  </View>
                   <TouchableOpacity style={s.chatLink} activeOpacity={0.7}>
                     <Icon name="chatbubble-outline" size={16} color={Colors.primary} />
                     <Text style={s.chatLinkText}>Chat with {selected.driverName}</Text>
@@ -576,4 +662,22 @@ const s = StyleSheet.create({
     paddingVertical: Spacing.ms,
   },
   chatLinkText: { fontSize: 13, fontWeight: '700', color: Colors.primary },
+  escrowNote: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    backgroundColor: `${SemanticColors.ride}12`,
+    borderRadius: BorderRadius.m,
+    padding: Spacing.s,
+  },
+  escrowNoteText: { flex: 1, fontSize: 12, color: Colors.textSecondary },
+  noBidsCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.s,
+    backgroundColor: Colors.surfaceSecondary,
+    borderRadius: BorderRadius.m,
+    padding: Spacing.l,
+  },
+  noBidsText: { flex: 1, fontSize: 13, color: Colors.textSecondary },
 });

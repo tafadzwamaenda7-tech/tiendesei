@@ -13,9 +13,9 @@ export interface NotificationData {
 }
 
 const NOTIFICATION_ROUTES: Record<NotificationType, string> = {
-  order_update: '/eat/order-live',
-  ride_update: '/ride',
-  task_update: '/errands/task-details',
+  order_update: '/eat/order-tracking/[id]',
+  ride_update: '/ride/[id]',
+  task_update: '/errands/task-details/[id]',
   payment: '/wallet',
   promo: '/(tabs)/feed',
   chat: '/(tabs)/chats',
@@ -44,6 +44,9 @@ export const NOTIFICATION_ICONS: Record<NotificationType, string> = {
 
 export function getDeepLink(data: NotificationData): string {
   const baseRoute = NOTIFICATION_ROUTES[data.type] || '/(tabs)';
+  if (data.id && baseRoute.includes('[id]')) {
+    return baseRoute.replace('[id]', data.id);
+  }
   if (
     data.id &&
     (data.type === 'order_update' || data.type === 'ride_update' || data.type === 'task_update')
@@ -78,9 +81,9 @@ export function generateMockNotification(type: NotificationType): NotificationDa
   const templates: Record<NotificationType, NotificationData> = {
     order_update: {
       type: 'order_update',
-      id: '1046',
-      title: 'Your order is being prepared!',
-      body: "Galito's is making your Spicy Double Smashburger",
+      id: 'ORD-2001',
+      title: 'Your order is on the way!',
+      body: 'Chicken Inn order is out for delivery',
     },
     ride_update: {
       type: 'ride_update',

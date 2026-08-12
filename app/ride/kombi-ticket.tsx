@@ -27,7 +27,7 @@ import {
   occupiedSeatsFor,
   KombiRoute,
 } from '../../src/data/kombiMock';
-import { signTicket } from '../../src/services/kombiEngine';
+import { signTicket, verifyTicket } from '../../src/services/kombiEngine';
 
 const PAYMENT_METHODS = [
   {
@@ -48,6 +48,21 @@ function makeTicketCode(routeId: string, seats: string, kind: 'KB' | 'WL'): stri
   }
   const code = String(Math.abs(hash)).padStart(9, '0');
   return `${kind}-${code.slice(0, 3)}-${code.slice(3, 6)}-${code.slice(6)}`;
+}
+
+function computeTicketExpiry(departureTime: string): string {
+  const match = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(departureTime.trim());
+  if (match) {
+    let hours = parseInt(match[1], 10);
+    const minutes = parseInt(match[2], 10);
+    if (match[3].toUpperCase() === 'PM' && hours < 12) hours += 12;
+    if (match[3].toUpperCase() === 'AM' && hours === 12) hours = 0;
+    const dep = new Date();
+    dep.setHours(hours, minutes, 0, 0);
+    if (dep.getTime() <= Date.now()) dep.setDate(dep.getDate() + 1);
+    if (Number.isFinite(dep.getTime())) return dep.toISOString();
+  }
+  return new Date(Date.now() + 90 * 60 * 1000).toISOString();
 }
 
 export default function KombiTicketScreen() {
@@ -117,9 +132,20 @@ export default function KombiTicketScreen() {
       alightingStop: route.stops[route.stops.length - 1]?.name ?? route.to,
       departureTime: route.departureTime,
       issuedAt: now,
+      expiresAt: computeTicketExpiry(route.departureTime),
       fare: parseFloat(confirmedTotal) || 0,
     });
   }, [confirmed, bookingCode, confirmedSeats, route, confirmedTotal]);
+
+  const ticketExpired = jwtTicket ? Date.now() > new Date(jwtTicket.expiresAt).getTime() : false;
+  const expiryLabel = jwtTicket
+    ? ticketExpired
+      ? 'Expired — no longer valid'
+      : `Valid until ${new Date(jwtTicket.expiresAt).toLocaleTimeString('en-US', {
+          hour: 'numeric',
+          minute: '2-digit',
+        })}`
+    : '';
 
   const handleCheckStatus = () => {
     if (checking) return;
@@ -336,7 +362,12 @@ export default function KombiTicketScreen() {
           </View>
 
           <View style={styles.qrWrap}>
-            <QRCode value={qrValue} size={172} color={Colors.textPrimary} bgColor="#FFFFFF" />
+            <QRCode
+              value={confirmed && jwtTicket ? JSON.stringify(jwtTicket) : qrValue}
+              size={172}
+              color={Colors.textPrimary}
+              bgColor="#FFFFFF"
+            />
             {!confirmed && (
               <Text style={styles.qrCaption}>
                 {isWaitlist
@@ -344,15 +375,58 @@ export default function KombiTicketScreen() {
                   : 'Payment pending — complete checkout to reserve these seats.'}
               </Text>
             )}
-            {confirmed && (
-              <View style={styles.offlineBadge}>
-                <Icon name="shield-checkmark" size={13} color={Colors.success} />
-                <Text style={styles.offlineBadgeText}>
-                  Offline-verifiable · signed {jwtTicket?.signature.slice(0, 12)}…
-                </Text>
-              </View>
+            {confirmed && jwtTicket && (
+              <>
+                <View style={styles.offlineBadge}>
+                  <Icon name="shield-checkmark" size={13} color={Colors.success} />
+                  <Text style={styles.offlineBadgeText}>
+                    Offline-verifiable · signed {jwtTicket.signature.slice(0, 12)}…
+                  </Text>
+                </View>
+                <View style={[styles.expiryBadge, ticketExpired && styles.expiryBadgeExpired]}>
+                  <Icon
+                    name={ticketExpired ? 'alert-circle' : 'time'}
+                    size={13}
+                    color={ticketExpired ? Colors.error : Colors.warning}
+                  />
+                  <Text
+                    style={[styles.expiryBadgeText, ticketExpired && styles.expiryBadgeTextExpired]}
+                  >
+                    {expiryLabel}
+                  </Text>
+                </View>
+              </>
             )}
           </View>
+
+          {confirmed && jwtTicket && (
+            <View style={styles.conductorCard}>
+              <View style={styles.conductorHeader}>
+                <Icon name="bus" size={16} color={Colors.info} family="material-community" />
+                <Text style={styles.conductorTitle}>Conductor scan simulator</Text>
+              </View>
+              <TouchableOpacity
+                style={styles.conductorScanBtn}
+                activeOpacity={0.8}
+                onPress={() => {
+                  const res = verifyTicket(jwtTicket, jwtTicket.ticketId);
+                  haptics.impact('medium');
+                  Alert.alert(
+                    res.valid ? 'Ticket Accepted' : 'Ticket Rejected',
+                    res.valid
+                      ? `Seat ${jwtTicket.seat} confirmed on ${route.from} → ${route.to}.`
+                      : res.reason === 'expired'
+                        ? 'This ticket has expired.'
+                        : 'Ticket signature could not be verified.',
+                    [{ text: 'OK' }]
+                  );
+                }}
+              >
+                <Icon name="scan" size={16} color={Colors.white} />
+                <Text style={styles.conductorScanText}>Simulate conductor scan</Text>
+              </TouchableOpacity>
+            </View>
+          )}
 
           <View style={styles.ticketDetails}>
             <View style={styles.ticketDetailRow}>
@@ -710,6 +784,45 @@ const styles = StyleSheet.create({
     marginTop: Spacing.m,
   },
   offlineBadgeText: { ...Typography.caption2, color: Colors.success, fontWeight: '700' },
+  expiryBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    backgroundColor: Colors.warningLight,
+    borderRadius: BorderRadius.full,
+    paddingHorizontal: Spacing.s,
+    paddingVertical: 5,
+    marginTop: Spacing.s,
+  },
+  expiryBadgeExpired: { backgroundColor: Colors.errorLight },
+  expiryBadgeText: { ...Typography.caption2, color: Colors.warning, fontWeight: '700' },
+  expiryBadgeTextExpired: { color: Colors.error },
+  conductorCard: {
+    marginHorizontal: Spacing.ml,
+    marginTop: Spacing.m,
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.l,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: Spacing.ms,
+  },
+  conductorHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    marginBottom: Spacing.s,
+  },
+  conductorTitle: { ...Typography.subhead, color: Colors.textPrimary, fontWeight: '700' },
+  conductorScanBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: Colors.info,
+    borderRadius: BorderRadius.m,
+    paddingVertical: Spacing.s,
+  },
+  conductorScanText: { ...Typography.subhead, color: Colors.white, fontWeight: '600' },
   ticketDetails: { paddingHorizontal: Spacing.ml, marginTop: Spacing.m },
   ticketDetailRow: { flexDirection: 'row' },
   ticketDetailItem: { flex: 1 },

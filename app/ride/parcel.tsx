@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useSafeBack } from '../../src/utils/navigation';
+import { useApp } from '../../src/store/AppContext';
 import { Colors, SemanticColors } from '../../src/theme/colors';
 import { Typography } from '../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../src/theme/spacing';
@@ -82,6 +83,7 @@ const getVehicleForWeight = (w: number): VehicleSuggestion => {
 export default function ParcelDeliveryScreen() {
   const router = useRouter();
   const safeBack = useSafeBack();
+  const { addToCart } = useApp();
   const { pickup, dropoff } = useLocalSearchParams<{
     pickup: string;
     dropoff: string;
@@ -175,6 +177,22 @@ export default function ParcelDeliveryScreen() {
     setParcelWeight(String(Math.max(0.1, dimEstimate.estimatedWeightKg)));
   };
 
+  const handleAddToCart = () => {
+    if (!canContinue) return;
+    haptics.selection();
+    const name = itemName.trim() || 'Parcel';
+    addToCart({
+      id: `parcel_${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      name: `Parcel - ${name}`,
+      variant: `${pickup || '123 Main St, Harare'} to ${dropoff || '456 High St, Harare'}`,
+      qty: 1,
+      price: { usd: Math.round(totalFare * 100) / 100, zig: 0 },
+      mode: 'ride',
+      vendor: `Parcel - ${recommendedVehicle.name}`,
+    });
+    router.push('/cart');
+  };
+
   const handleContinue = () => {
     if (!canContinue) return;
     haptics.impact('medium');
@@ -191,6 +209,11 @@ export default function ParcelDeliveryScreen() {
         coldChain: coldChain ? '1' : '0',
         eta: recommendedVehicle.eta,
         volume: String(parcelCalc.volumeCbm),
+        item: itemName,
+        category,
+        recipientName,
+        recipientPhone,
+        notes: deliveryNotes,
       },
     });
   };
@@ -700,6 +723,14 @@ export default function ParcelDeliveryScreen() {
               <Text style={styles.stickyTotal}>${totalFare.toFixed(2)}</Text>
             </View>
             <TouchableOpacity
+              style={[styles.addToCartBtn, !canContinue && styles.confirmBtnDisabled]}
+              activeOpacity={0.85}
+              onPress={handleAddToCart}
+              disabled={!canContinue}
+            >
+              <Icon name="cart" size={20} color={Colors.primary} />
+            </TouchableOpacity>
+            <TouchableOpacity
               style={[styles.confirmBtn, !canContinue && styles.confirmBtnDisabled]}
               activeOpacity={0.85}
               onPress={handleContinue}
@@ -1039,6 +1070,16 @@ const styles = StyleSheet.create({
   },
   confirmBtnDisabled: { opacity: 0.5 },
   confirmBtnText: { ...Typography.buttonPrimary },
+  addToCartBtn: {
+    width: 52,
+    height: 52,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: BorderRadius.m,
+    borderWidth: 1.5,
+    borderColor: Colors.primary,
+    backgroundColor: Colors.surface,
+  },
 
   /* Modal */
   modalOverlay: {

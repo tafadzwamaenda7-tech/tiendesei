@@ -435,13 +435,7 @@ export default function ProductDetailScreen() {
 
         {/* ── SECONDARY CTAs ── */}
         <View style={s.secondaryCtaRow}>
-          <TouchableOpacity
-            style={s.ucpBtn}
-            activeOpacity={0.8}
-            onPress={() => {
-              setShowToast(true);
-            }}
-          >
+          <TouchableOpacity style={s.ucpBtn} activeOpacity={0.8} onPress={handleAddToCart}>
             <Icon name="layers" size={18} color={Colors.primary} />
             <Text style={s.ucpBtnText}>Add to Universal Cart</Text>
           </TouchableOpacity>

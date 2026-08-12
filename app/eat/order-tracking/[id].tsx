@@ -9,43 +9,54 @@ import { useSafeBack } from '../../../src/utils/navigation';
 import { QRCode } from '../../../src/components/QRCode';
 import { SkeletonLoader, SkeletonCard } from '../../../src/components/SkeletonLoader';
 import { useApp } from '../../../src/store/AppContext';
-
-const FALLBACK_ORDER = {
-  id: 'ORD-98765',
-  restaurant: 'Chicken Inn',
-  total: 35.0,
-  status: 'Preparing',
-  fulfillmentMode: 'delivery' as 'delivery' | 'pickup',
-  restaurantPayout: 30.0,
-  commission: 5.0,
-  driver: { name: 'Tinashe M.', rating: 4.8, vehicle: 'Moto Bike (DEF 5678)' },
-  eta: '7 min',
-  currentStep: 2,
-};
+import { EAT_STAGE_LABEL } from '../../../src/services/eatEvents';
 
 const STEPS = [
-  { label: 'Pending', description: 'Order placed. Waiting for confirmation.', time: '10:00 AM' },
-  { label: 'Preparing', description: 'Restaurant is preparing your order.', time: '10:05 AM' },
+  { label: 'Pending', description: () => 'Order placed. Waiting for confirmation.' },
+  { label: 'Preparing', description: () => 'Restaurant is preparing your order.' },
   {
     label: 'Pickup',
-    description:
-      FALLBACK_ORDER.fulfillmentMode === 'pickup'
-        ? 'Ready for you to collect.'
-        : 'Driver is on the way to pick up.',
+    description: (isPickup: boolean) =>
+      isPickup ? 'Ready for you to collect.' : 'Driver is on the way to pick up.',
   },
   {
     label: 'On the Way',
-    description: FALLBACK_ORDER.fulfillmentMode === 'pickup' ? '' : 'Order is on the way to you.',
+    description: (isPickup: boolean) => (isPickup ? '' : 'Order is on the way to you.'),
   },
   {
     label: 'Arrived',
-    description:
-      FALLBACK_ORDER.fulfillmentMode === 'pickup'
-        ? 'Order ready at counter.'
-        : 'Order has arrived at your location.',
+    description: (isPickup: boolean) =>
+      isPickup ? 'Order ready at counter.' : 'Order has arrived at your location.',
   },
-  { label: 'Complete', description: 'Order complete. Thank you!' },
-].filter((s) => s.description);
+  { label: 'Complete', description: () => 'Order complete. Thank you!' },
+];
+
+const STATUS_STEP: Record<string, number> = {
+  pending: 0,
+  processing: 1,
+  in_transit: 2,
+  out_for_delivery: 3,
+  completed: 5,
+};
+
+const EAT_STAGE_STEP: Record<string, number> = {
+  placed: 0,
+  confirmed: 1,
+  preparing: 1,
+  ready: 2,
+  picked_up: 3,
+  delivered: 5,
+};
+
+const STATUS_LABEL: Record<string, string> = {
+  pending: 'Pending',
+  processing: 'Preparing',
+  in_transit: 'Picked Up',
+  out_for_delivery: 'On the Way',
+  completed: 'Completed',
+  canceled: 'Canceled',
+  disputed: 'Disputed',
+};
 
 function getStepStatus(index: number, currentStep: number) {
   if (index < currentStep) return 'completed';
@@ -55,34 +66,26 @@ function getStepStatus(index: number, currentStep: number) {
 
 export default function EatOrderTrackingScreen() {
   const [loading, setLoading] = useState(true);
-  const { currentOrder } = useApp();
+  const [toast, setToast] = useState('');
+  const { orderHistory, currentOrder, cancelOrder, disputeOrder, orderEscrows } = useApp();
 
   useEffect(() => {
     const timer = setTimeout(() => setLoading(false), 600);
     return () => clearTimeout(timer);
   }, []);
 
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(''), 2000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const safeBack = useSafeBack();
 
-  const order = currentOrder
-    ? {
-        id: currentOrder.id,
-        restaurant:
-          currentOrder.items[0]?.vendor || currentOrder.items[0]?.name || 'Your Restaurant',
-        total: currentOrder.total,
-        status: 'Preparing',
-        fulfillmentMode: currentOrder.deliveryAddress ? ('delivery' as const) : ('pickup' as const),
-        restaurantPayout: currentOrder.subtotal,
-        commission: currentOrder.tax,
-        driver: { name: 'Tinashe M.', rating: 4.8, vehicle: 'Moto Bike (DEF 5678)' },
-        eta: '7 min',
-        currentStep: 2,
-      }
-    : FALLBACK_ORDER;
-
-  const isPickup = order.fulfillmentMode === 'pickup';
+  const orderEntry = orderHistory.find((o) => o.id === id);
+  const liveOrder = currentOrder && currentOrder.id === id ? currentOrder : null;
 
   if (loading) {
     return (
@@ -102,6 +105,67 @@ export default function EatOrderTrackingScreen() {
     );
   }
 
+  if (!orderEntry) {
+    return (
+      <View style={styles.container}>
+        <View style={styles.header}>
+          <TouchableOpacity style={styles.backButton} onPress={() => safeBack('/eat')}>
+            <Icon name="chevron-back" size={20} color={Colors.textPrimary} />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Order Tracking</Text>
+          <View style={styles.headerSpacer} />
+        </View>
+        <View
+          style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: Spacing.l }}
+        >
+          <Icon name="search-outline" size={48} color={Colors.textTertiary} />
+          <Text style={[Typography.headline, { color: Colors.textPrimary, marginTop: Spacing.m }]}>
+            Order not found
+          </Text>
+          <Text
+            style={[
+              Typography.caption1,
+              { color: Colors.textTertiary, textAlign: 'center', marginTop: Spacing.xs },
+            ]}
+          >
+            We couldn't find order {id}. It may have been cleared.
+          </Text>
+        </View>
+      </View>
+    );
+  }
+
+  const isPickup = liveOrder?.fulfillmentMode === 'pickup';
+  const status = orderEntry.status;
+  const eatStage = orderEntry.eatStage;
+  const currentStep = eatStage ? (EAT_STAGE_STEP[eatStage] ?? 0) : (STATUS_STEP[status] ?? 0);
+  const escrowTx = orderEscrows[orderEntry.id];
+  const restaurant =
+    liveOrder?.items[0]?.vendor ||
+    liveOrder?.items[0]?.name ||
+    orderEntry.provider ||
+    'Your Restaurant';
+  const total = liveOrder ? liveOrder.total : orderEntry.amount;
+  const totalText = typeof total === 'string' ? total : `$${total.toFixed(2)}`;
+  const statusLabel = eatStage
+    ? EAT_STAGE_LABEL[eatStage]
+    : (STATUS_LABEL[status] ?? orderEntry.eta ?? 'Pending');
+  const eta = orderEntry.eta ?? (status === 'completed' ? 'Delivered' : 'Pending');
+  const showRider =
+    !isPickup &&
+    (status === 'in_transit' || status === 'out_for_delivery' || status === 'completed');
+
+  const handleCancel = () => {
+    cancelOrder(orderEntry.id);
+    setToast(`Order ${orderEntry.id} canceled`);
+    setTimeout(() => safeBack('/eat'), 1200);
+  };
+
+  const handleDispute = () => {
+    disputeOrder(orderEntry.id);
+    setToast(`Dispute opened for ${orderEntry.id}`);
+  };
+
   return (
     <View style={styles.container}>
       <View style={styles.header}>
@@ -120,18 +184,18 @@ export default function EatOrderTrackingScreen() {
         <View style={styles.orderCard}>
           <View style={styles.orderHeader}>
             <View>
-              <Text style={styles.orderId}>{order.id}</Text>
-              <Text style={styles.restaurantName}>{order.restaurant}</Text>
+              <Text style={styles.orderId}>{orderEntry.id}</Text>
+              <Text style={styles.restaurantName}>{restaurant}</Text>
             </View>
             <View style={styles.statusBadge}>
               <View style={styles.statusDot} />
-              <Text style={styles.statusText}>{order.status}</Text>
+              <Text style={styles.statusText}>{statusLabel}</Text>
             </View>
           </View>
           <View style={styles.orderDivider} />
           <View style={styles.orderTotalRow}>
             <Text style={styles.totalLabel}>Order Total</Text>
-            <Text style={styles.totalValue}>${order.total.toFixed(2)}</Text>
+            <Text style={styles.totalValue}>{totalText}</Text>
           </View>
         </View>
 
@@ -141,22 +205,48 @@ export default function EatOrderTrackingScreen() {
               <Icon name="shield-checkmark-outline" size={18} color={Colors.primary} />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.escrowTitle}>Payment held in escrow</Text>
-              <Text style={styles.escrowSubtitle}>Funds released on delivery</Text>
+              <Text style={styles.escrowTitle}>
+                {escrowTx?.status === 'released'
+                  ? 'Payment released'
+                  : escrowTx?.status === 'refunded' || escrowTx?.status === 'partial_released'
+                    ? 'Payment refunded'
+                    : 'Payment held in escrow'}
+              </Text>
+              <Text style={styles.escrowSubtitle}>
+                {escrowTx?.status === 'released'
+                  ? `$${escrowTx.totalAmount.toFixed(2)} released to the restaurant`
+                  : escrowTx?.status === 'refunded' || escrowTx?.status === 'partial_released'
+                    ? 'Funds returned to your wallet'
+                    : `Funds released on ${isPickup ? 'collection' : 'delivery'}`}
+              </Text>
             </View>
           </View>
-          <View style={styles.escrowDivider} />
-          <View style={styles.escrowSummary}>
-            <View style={styles.escrowSummaryRow}>
-              <Text style={styles.escrowSummaryLabel}>Restaurant</Text>
-              <Text style={styles.escrowSummaryValue}>${order.restaurantPayout.toFixed(2)}</Text>
-            </View>
-            <View style={styles.escrowSummaryRow}>
-              <Text style={styles.escrowSummaryLabel}>Tiendesei Fee</Text>
-              <Text style={styles.escrowSummaryValue}>${order.commission.toFixed(2)}</Text>
-            </View>
-          </View>
+          {liveOrder && (
+            <>
+              <View style={styles.escrowDivider} />
+              <View style={styles.escrowSummary}>
+                <View style={styles.escrowSummaryRow}>
+                  <Text style={styles.escrowSummaryLabel}>Restaurant</Text>
+                  <Text style={styles.escrowSummaryValue}>${liveOrder.subtotal.toFixed(2)}</Text>
+                </View>
+                <View style={styles.escrowSummaryRow}>
+                  <Text style={styles.escrowSummaryLabel}>Tiendesei Fee</Text>
+                  <Text style={styles.escrowSummaryValue}>${liveOrder.tax.toFixed(2)}</Text>
+                </View>
+              </View>
+            </>
+          )}
         </View>
+
+        {orderEntry.refundAmount != null && (
+          <View style={styles.refundBanner}>
+            <Icon name="refresh-circle" size={18} color={Colors.success} />
+            <Text style={styles.refundBannerText}>
+              {orderEntry.refundReason}: ${orderEntry.refundAmount.toFixed(2)} auto-refunded to your
+              wallet.
+            </Text>
+          </View>
+        )}
 
         <View style={styles.etaCard}>
           <View style={styles.etaContent}>
@@ -165,18 +255,23 @@ export default function EatOrderTrackingScreen() {
             </View>
             <View style={styles.etaInfo}>
               <Text style={styles.etaLabel}>{isPickup ? 'Ready in' : 'Arriving in'}</Text>
-              <Text style={styles.etaTime}>{order.eta}</Text>
+              <Text style={styles.etaTime}>{eta}</Text>
             </View>
           </View>
           <View style={styles.progressBar}>
-            <View style={[styles.progressFill, { width: '35%' }]} />
+            <View
+              style={[
+                styles.progressFill,
+                { width: `${((Math.min(currentStep, 5) + 1) / STEPS.length) * 100}%` },
+              ]}
+            />
           </View>
         </View>
 
         {isPickup && (
           <View style={styles.qrCard}>
             <Text style={styles.qrTitle}>Show This Code to Collect</Text>
-            <QRCode value={`EAT-${id || '1046'}`} size={140} />
+            <QRCode value={`EAT-${orderEntry.id}`} size={140} />
             <Text style={styles.qrHint}>Present at the restaurant counter</Text>
           </View>
         )}
@@ -184,37 +279,53 @@ export default function EatOrderTrackingScreen() {
         <View style={styles.driverCard}>
           <View style={styles.driverHeader}>
             <Text style={styles.driverTitle}>{isPickup ? 'Your Order' : 'Your Rider'}</Text>
-            {!isPickup && (
+            {showRider && (
               <View style={styles.ratingBadge}>
                 <Icon name="star" size={12} color={Colors.star} />
-                <Text style={styles.ratingText}>{order.driver.rating}</Text>
+                <Text style={styles.ratingText}>4.8</Text>
               </View>
             )}
           </View>
-          {!isPickup ? (
+          {showRider ? (
             <View style={styles.driverRow}>
               <View style={styles.driverAvatar}>
                 <Icon name="person" size={24} color={SemanticColors.eat} />
               </View>
               <View style={styles.driverInfo}>
-                <Text style={styles.driverName}>{order.driver.name}</Text>
-                <Text style={styles.driverVehicle}>{order.driver.vehicle}</Text>
+                <Text style={styles.driverName}>Tinashe M.</Text>
+                <Text style={styles.driverVehicle}>Moto Bike (DEF 5678)</Text>
               </View>
               <TouchableOpacity style={styles.contactBtn} activeOpacity={0.7}>
                 <Icon name="call-outline" size={18} color={SemanticColors.eat} />
               </TouchableOpacity>
-              <TouchableOpacity style={styles.contactBtn} activeOpacity={0.7}>
+              <TouchableOpacity
+                style={styles.contactBtn}
+                activeOpacity={0.7}
+                onPress={() => router.push(`/chat/order_${orderEntry.id}` as any)}
+              >
                 <Icon name="chatbubble-outline" size={18} color={SemanticColors.eat} />
               </TouchableOpacity>
             </View>
           ) : (
             <View style={styles.driverRow}>
               <View style={styles.driverAvatar}>
-                <Icon name="storefront-outline" size={24} color={SemanticColors.eat} />
+                <Icon
+                  name={isPickup ? 'storefront-outline' : 'navigate-outline'}
+                  size={24}
+                  color={SemanticColors.eat}
+                />
               </View>
               <View style={styles.driverInfo}>
-                <Text style={styles.driverName}>{order.restaurant}</Text>
-                <Text style={styles.driverVehicle}>123 First St, Harare</Text>
+                <Text style={styles.driverName}>
+                  {isPickup
+                    ? restaurant
+                    : status === 'pending' || status === 'processing'
+                      ? 'Matching you with a rider…'
+                      : 'Driver en route'}
+                </Text>
+                <Text style={styles.driverVehicle}>
+                  {isPickup ? '123 First St, Harare' : "We'll update once a rider is assigned"}
+                </Text>
               </View>
             </View>
           )}
@@ -223,7 +334,7 @@ export default function EatOrderTrackingScreen() {
         <View style={styles.timelineCard}>
           <Text style={styles.timelineTitle}>Order Progress</Text>
           {STEPS.map((step, index) => {
-            const status = getStepStatus(index, order.currentStep);
+            const stepStatus = getStepStatus(index, currentStep);
             const isLast = index === STEPS.length - 1;
             return (
               <View key={index} style={styles.timelineRow}>
@@ -231,20 +342,20 @@ export default function EatOrderTrackingScreen() {
                   <View
                     style={[
                       styles.timelineCircle,
-                      status === 'completed' && styles.timelineCircleCompleted,
-                      status === 'in_progress' && styles.timelineCircleInProgress,
+                      stepStatus === 'completed' && styles.timelineCircleCompleted,
+                      stepStatus === 'in_progress' && styles.timelineCircleInProgress,
                     ]}
                   >
-                    {status === 'completed' && (
+                    {stepStatus === 'completed' && (
                       <Icon name="checkmark" size={14} color={Colors.white} />
                     )}
-                    {status === 'in_progress' && <View style={styles.timelineInnerDot} />}
+                    {stepStatus === 'in_progress' && <View style={styles.timelineInnerDot} />}
                   </View>
                   {!isLast && (
                     <View
                       style={[
                         styles.timelineLine,
-                        index < order.currentStep && styles.timelineLineCompleted,
+                        index < currentStep && styles.timelineLineCompleted,
                       ]}
                     />
                   )}
@@ -254,15 +365,14 @@ export default function EatOrderTrackingScreen() {
                     <Text
                       style={[
                         styles.timelineLabel,
-                        status === 'pending' && styles.timelineLabelPending,
+                        stepStatus === 'pending' && styles.timelineLabelPending,
                       ]}
                     >
                       {step.label}
                     </Text>
-                    <Text style={styles.timelineDescription}>{step.description}</Text>
-                    {step.time ? <Text style={styles.timelineTime}>{step.time}</Text> : null}
+                    <Text style={styles.timelineDescription}>{step.description(isPickup)}</Text>
                   </View>
-                  {status === 'in_progress' && (
+                  {stepStatus === 'in_progress' && (
                     <View style={styles.activeTag}>
                       <Text style={styles.activeTagText}>NOW</Text>
                     </View>
@@ -274,16 +384,21 @@ export default function EatOrderTrackingScreen() {
         </View>
 
         <View style={styles.actionsRow}>
-          <TouchableOpacity style={styles.actionButton} activeOpacity={0.7}>
+          <TouchableOpacity style={styles.actionButton} activeOpacity={0.7} onPress={handleDispute}>
             <Icon name="flag-outline" size={18} color={SemanticColors.eat} />
             <Text style={styles.actionText}>Report Issue</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.actionButton} activeOpacity={0.7}>
-            <Icon name="star-outline" size={18} color={SemanticColors.eat} />
-            <Text style={styles.actionText}>{isPickup ? 'Rate Restaurant' : 'Rate Rider'}</Text>
+          <TouchableOpacity style={styles.actionButton} activeOpacity={0.7} onPress={handleCancel}>
+            <Icon name="close-circle-outline" size={18} color={SemanticColors.eat} />
+            <Text style={styles.actionText}>Cancel Order</Text>
           </TouchableOpacity>
         </View>
       </ScrollView>
+      {toast ? (
+        <View style={styles.toastWrap}>
+          <Text style={styles.toastText}>{toast}</Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -377,6 +492,21 @@ const styles = StyleSheet.create({
   escrowSummaryRow: { flexDirection: 'row', justifyContent: 'space-between' },
   escrowSummaryLabel: { ...Typography.caption1, color: Colors.textSecondary },
   escrowSummaryValue: { ...Typography.caption1, fontWeight: '600', color: Colors.textPrimary },
+  refundBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.s,
+    backgroundColor: Colors.successLight,
+    borderRadius: BorderRadius.m,
+    padding: Spacing.m,
+    marginBottom: Spacing.m,
+  },
+  refundBannerText: {
+    ...Typography.caption1,
+    color: Colors.textSecondary,
+    flex: 1,
+    fontWeight: '600',
+  },
 
   // ETA
   etaCard: {
@@ -589,4 +719,17 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   actionText: { ...Typography.subhead, fontWeight: '600', color: SemanticColors.eat },
+  toastWrap: {
+    position: 'absolute',
+    bottom: Spacing.xxxl,
+    left: Spacing.l,
+    right: Spacing.l,
+    backgroundColor: Colors.textPrimary,
+    borderRadius: BorderRadius.m,
+    paddingVertical: Spacing.s,
+    paddingHorizontal: Spacing.m,
+    alignItems: 'center',
+    ...Shadow.lg,
+  },
+  toastText: { ...Typography.subhead, fontWeight: '600', color: Colors.textInverse },
 });

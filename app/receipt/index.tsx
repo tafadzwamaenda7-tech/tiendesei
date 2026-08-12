@@ -1,14 +1,44 @@
-﻿import React, { useState, useEffect } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet, SafeAreaView } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import {
+  View,
+  Text,
+  ScrollView,
+  TouchableOpacity,
+  StyleSheet,
+  SafeAreaView,
+  Share,
+} from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeBack } from '../../src/utils/navigation';
-import { Colors } from '../../src/theme/colors';
+import { Colors, SemanticColors } from '../../src/theme/colors';
 import { Typography } from '../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../src/theme/spacing';
-import { Icon } from '../../src/components/Icon';
-import { Button } from '../../src/components/Button';
+import { Icon, ModeIcons } from '../../src/components/Icon';
 import { useApp } from '../../src/store/AppContext';
 import { SkeletonLoader, SkeletonCard } from '../../src/components/SkeletonLoader';
+import type { Mode } from '../../src/types';
+
+const MODE_LABELS: Record<Mode, string> = {
+  ride: 'Ride & Parcel',
+  shop: 'Shop & Grocery',
+  eat: 'Eat',
+  errands: 'Errands',
+};
+
+const MODE_COLORS: Record<Mode, string> = {
+  ride: SemanticColors.ride,
+  shop: SemanticColors.shop,
+  eat: SemanticColors.eat,
+  errands: SemanticColors.errands,
+};
+
+const FULFILLMENT_LABELS: Record<string, string> = {
+  tasker: 'Tasker assigned',
+  courier: 'Courier delivery',
+  pickup: 'Pickup',
+  delivery: 'Food delivery',
+  ride: 'Ride hailing',
+};
 
 export default function ReceiptScreen() {
   const router = useRouter();
@@ -41,7 +71,11 @@ export default function ReceiptScreen() {
           name: i.name + (i.variant ? ` (${i.variant})` : ''),
           qty: i.qty,
           price: i.price.usd,
+          mode: i.mode,
+          vendor: i.vendor,
         })),
+        modes: Array.from(new Set(currentOrder.items.map((i) => i.mode))) as Mode[],
+        fulfillments: currentOrder.fulfillments ?? {},
         subtotal: currentOrder.subtotal,
         deliveryFee: currentOrder.deliveryFee,
         tax: currentOrder.tax,
@@ -100,6 +134,35 @@ export default function ReceiptScreen() {
               </View>
 
               <View style={s.section}>
+                <Text style={s.sectionTitle}>Services in this Order</Text>
+                <View style={s.servicesCard}>
+                  {receipt.modes.map((mode) => {
+                    const fulfillmentId = receipt.fulfillments[mode];
+                    return (
+                      <View key={mode} style={s.serviceRow}>
+                        <View style={[s.serviceIcon, { backgroundColor: MODE_COLORS[mode] }]}>
+                          <Icon
+                            name={ModeIcons[mode].name}
+                            size={16}
+                            color={Colors.white}
+                            family={ModeIcons[mode].family}
+                          />
+                        </View>
+                        <View style={s.serviceInfo}>
+                          <Text style={s.serviceLabel}>{MODE_LABELS[mode]}</Text>
+                          {fulfillmentId && (
+                            <Text style={s.serviceDetail}>
+                              {FULFILLMENT_LABELS[fulfillmentId] ?? fulfillmentId}
+                            </Text>
+                          )}
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              </View>
+
+              <View style={s.section}>
                 <Text style={s.sectionTitle}>Items</Text>
                 <View style={s.itemsCard}>
                   {receipt.items.map((item, idx) => (
@@ -107,9 +170,19 @@ export default function ReceiptScreen() {
                       key={idx}
                       style={[s.itemRow, idx < receipt.items.length - 1 && s.itemRowBorder]}
                     >
-                      <View style={s.itemInfo}>
-                        <Text style={s.itemName}>{item.name}</Text>
-                        <Text style={s.itemQty}>Qty: {item.qty}</Text>
+                      <View style={s.itemLeft}>
+                        <View style={[s.itemModeIcon, { backgroundColor: MODE_COLORS[item.mode] }]}>
+                          <Icon
+                            name={ModeIcons[item.mode].name}
+                            size={12}
+                            color={Colors.white}
+                            family={ModeIcons[item.mode].family}
+                          />
+                        </View>
+                        <View style={s.itemInfo}>
+                          <Text style={s.itemName}>{item.name}</Text>
+                          <Text style={s.itemQty}>Qty: {item.qty}</Text>
+                        </View>
                       </View>
                       <Text style={s.itemPrice}>${(item.price * item.qty).toFixed(2)}</Text>
                     </View>
@@ -166,6 +239,41 @@ export default function ReceiptScreen() {
 
               <View style={s.section}>
                 <TouchableOpacity
+                  style={s.downloadRow}
+                  activeOpacity={0.7}
+                  onPress={() => {
+                    const lines = [
+                      `Tiendesei Receipt ${receipt.orderNumber}`,
+                      `Date: ${receipt.date}`,
+                      `Services: ${receipt.modes.map((m) => MODE_LABELS[m]).join(', ')}`,
+                      '',
+                      ...receipt.items.map(
+                        (item) =>
+                          `${item.name} x${item.qty} — $${(item.price * item.qty).toFixed(2)}`
+                      ),
+                      '',
+                      `Subtotal: $${receipt.subtotal.toFixed(2)}`,
+                      `Delivery Fee: $${receipt.deliveryFee.toFixed(2)}`,
+                      `Tax (15%): $${receipt.tax.toFixed(2)}`,
+                      `Total: $${receipt.grandTotal.toFixed(2)}`,
+                      `Paid via ${receipt.paymentMethod}`,
+                    ];
+                    Share.share({ message: lines.join('\n') });
+                  }}
+                >
+                  <View style={s.downloadIcon}>
+                    <Icon name="download-outline" size={20} color={Colors.primary} />
+                  </View>
+                  <View style={s.downloadInfo}>
+                    <Text style={s.downloadTitle}>Download / Share Receipt</Text>
+                    <Text style={s.downloadDetail}>PDF or share a summary</Text>
+                  </View>
+                  <Icon name="chevron-forward" size={18} color={Colors.textTertiary} />
+                </TouchableOpacity>
+              </View>
+
+              <View style={s.section}>
+                <TouchableOpacity
                   style={s.doneFullBtn}
                   onPress={() => {
                     clearOrder();
@@ -180,7 +288,10 @@ export default function ReceiptScreen() {
               <View style={s.supportLink}>
                 <Icon name="help-circle-outline" size={16} color={Colors.textTertiary} />
                 <Text style={s.supportText}>Need help? </Text>
-                <TouchableOpacity activeOpacity={0.7}>
+                <TouchableOpacity
+                  activeOpacity={0.7}
+                  onPress={() => router.push('/support' as any)}
+                >
                   <Text style={s.supportLinkText}>Contact Support</Text>
                 </TouchableOpacity>
               </View>
@@ -300,6 +411,55 @@ const s = StyleSheet.create({
     borderColor: Colors.border,
     ...Shadow.xs,
   },
+  servicesCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.m,
+    padding: Spacing.m,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    ...Shadow.xs,
+  },
+  serviceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: Spacing.s,
+    minHeight: 44,
+  },
+  serviceIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: BorderRadius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: Spacing.ms,
+  },
+  serviceInfo: {
+    flex: 1,
+  },
+  serviceLabel: {
+    ...Typography.subhead,
+    color: Colors.textPrimary,
+    fontWeight: '600',
+  },
+  serviceDetail: {
+    ...Typography.caption1,
+    color: Colors.textTertiary,
+    marginTop: Spacing.xxxs,
+  },
+  itemLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    marginRight: Spacing.ms,
+  },
+  itemModeIcon: {
+    width: 24,
+    height: 24,
+    borderRadius: BorderRadius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: Spacing.s,
+  },
   itemRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -395,6 +555,39 @@ const s = StyleSheet.create({
     ...Typography.subhead,
     fontWeight: '600',
     color: Colors.textPrimary,
+    marginTop: Spacing.xxxs,
+  },
+  downloadRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.m,
+    padding: Spacing.m,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    minHeight: 64,
+    ...Shadow.xs,
+  },
+  downloadIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: Colors.primarySurface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: Spacing.ms,
+  },
+  downloadInfo: {
+    flex: 1,
+  },
+  downloadTitle: {
+    ...Typography.subhead,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  downloadDetail: {
+    ...Typography.caption1,
+    color: Colors.textTertiary,
     marginTop: Spacing.xxxs,
   },
   actions: {

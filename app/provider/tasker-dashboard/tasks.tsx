@@ -13,68 +13,20 @@ import { RoleSwitcher } from '../../../src/components/RoleSwitcher';
 
 const TASK_TABS = ['Active', 'Completed', 'Cancelled'];
 
-const MOCK_TASKS = [
-  {
-    id: '#TSK-298',
-    title: 'Furniture Assembly',
-    client: 'Peter M.',
-    status: 'active',
-    earnings: '$35',
-    date: 'Today, 2:00 PM',
-  },
-  {
-    id: '#TSK-297',
-    title: 'Garden Maintenance',
-    client: 'Linda T.',
-    status: 'active',
-    earnings: '$50',
-    date: 'Today, 4:30 PM',
-  },
-  {
-    id: '#TSK-296',
-    title: 'House Cleaning',
-    client: 'Grace N.',
-    status: 'active',
-    earnings: '$25',
-    date: 'Tomorrow, 9:00 AM',
-  },
-  {
-    id: '#TSK-295',
-    title: 'Grocery Delivery',
-    client: 'James K.',
-    status: 'completed',
-    earnings: '$15',
-    date: 'Jul 27, 10:15 AM',
-  },
-  {
-    id: '#TSK-294',
-    title: 'Plumbing Repair',
-    client: 'Mary S.',
-    status: 'completed',
-    earnings: '$45',
-    date: 'Jul 26, 3:00 PM',
-  },
-  {
-    id: '#TSK-293',
-    title: 'TV Mounting',
-    client: 'Tatenda P.',
-    status: 'completed',
-    earnings: '$30',
-    date: 'Jul 25, 1:00 PM',
-  },
-  {
-    id: '#TSK-292',
-    title: 'Packing Help',
-    client: 'Nyaradzo M.',
-    status: 'cancelled',
-    earnings: '$20',
-    date: 'Jul 24, 11:00 AM',
-  },
-];
+const TASKER_ID = 'tsk_001';
+
+type TaskGroup = 'active' | 'completed' | 'cancelled';
+
+function groupOf(status: string): TaskGroup {
+  if (status === 'completed') return 'completed';
+  if (status === 'cancelled') return 'cancelled';
+  return 'active';
+}
 
 export default function TasksScreen() {
   const router = useRouter();
   const safeBack = useSafeBack();
+  const { errandsTasks } = useApp();
   const [activeTab, setActiveTab] = useState('Active');
   const [loading, setLoading] = useState(true);
 
@@ -117,7 +69,25 @@ export default function TasksScreen() {
     );
   }
 
-  const filtered = MOCK_TASKS.filter((t) => {
+  const myTasks = errandsTasks
+    .filter((t) => t.taskerId === TASKER_ID)
+    .map((t) => {
+      const group = groupOf(t.status);
+      const date = new Date(t.schedule);
+      return {
+        id: t.id,
+        title: t.title || t.serviceName,
+        client: `${t.location} • ${
+          Number.isNaN(date.getTime())
+            ? t.schedule
+            : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+        }`,
+        status: group,
+        earnings: `$${(t.estimate * 0.9).toFixed(0)}`,
+      };
+    });
+
+  const filtered = myTasks.filter((t) => {
     if (activeTab === 'Active') return t.status === 'active';
     if (activeTab === 'Completed') return t.status === 'completed';
     return t.status === 'cancelled';
@@ -147,87 +117,104 @@ export default function TasksScreen() {
       </View>
 
       <ScrollView contentContainerStyle={s.scrollContent} showsVerticalScrollIndicator={false}>
-        {filtered.map((task) => (
-          <TouchableOpacity key={task.id} style={s.taskCard} activeOpacity={0.7}>
-            <View style={s.taskTop}>
-              <View
-                style={[
-                  s.taskIcon,
-                  {
-                    backgroundColor:
-                      task.status === 'active'
-                        ? SemanticColors.errandsLight
-                        : Colors.surfaceSecondary,
-                  },
-                ]}
-              >
-                <Icon
-                  name={
-                    task.status === 'active'
-                      ? 'clock'
-                      : task.status === 'completed'
-                        ? 'checkmark-circle'
-                        : 'close-circle'
-                  }
-                  size={18}
-                  color={
-                    task.status === 'active'
-                      ? SemanticColors.errands
-                      : task.status === 'completed'
-                        ? Colors.success
-                        : Colors.error
-                  }
-                />
-              </View>
-              <View style={s.taskInfo}>
-                <Text style={s.taskTitle}>{task.title}</Text>
-                <Text style={s.taskClient}>
-                  {task.client} • {task.date}
-                </Text>
-              </View>
-              <Text
-                style={[
-                  s.taskEarnings,
-                  task.status === 'cancelled' && { color: Colors.textTertiary },
-                ]}
-              >
-                {task.earnings}
-              </Text>
+        {filtered.length === 0 ? (
+          <View style={s.emptyWrap}>
+            <View style={s.emptyIcon}>
+              <Icon name="clipboard-outline" size={44} color={Colors.textMuted} />
             </View>
-            <View style={s.taskBottom}>
-              <View
-                style={[
-                  s.statusBadge,
-                  {
-                    backgroundColor:
-                      task.status === 'active'
-                        ? Colors.infoLight
-                        : task.status === 'completed'
-                          ? Colors.successLight
-                          : Colors.errorLight,
-                  },
-                ]}
-              >
-                <Text
+            <Text style={s.emptyTitle}>No {activeTab.toLowerCase()} tasks</Text>
+            <Text style={s.emptyText}>
+              {activeTab === 'Active'
+                ? 'Accept a task from the available list to get started'
+                : 'Tasks will appear here once completed or cancelled'}
+            </Text>
+          </View>
+        ) : (
+          filtered.map((task) => (
+            <TouchableOpacity
+              key={task.id}
+              style={s.taskCard}
+              activeOpacity={0.7}
+              onPress={() => router.push(`/errands/tracking/${task.id}`)}
+            >
+              <View style={s.taskTop}>
+                <View
                   style={[
-                    s.statusText,
+                    s.taskIcon,
                     {
-                      color:
+                      backgroundColor:
                         task.status === 'active'
-                          ? Colors.info
-                          : task.status === 'completed'
-                            ? Colors.success
-                            : Colors.error,
+                          ? SemanticColors.errandsLight
+                          : Colors.surfaceSecondary,
                     },
                   ]}
                 >
-                  {task.status.charAt(0).toUpperCase() + task.status.slice(1)}
+                  <Icon
+                    name={
+                      task.status === 'active'
+                        ? 'clock'
+                        : task.status === 'completed'
+                          ? 'checkmark-circle'
+                          : 'close-circle'
+                    }
+                    size={18}
+                    color={
+                      task.status === 'active'
+                        ? SemanticColors.errands
+                        : task.status === 'completed'
+                          ? Colors.success
+                          : Colors.error
+                    }
+                  />
+                </View>
+                <View style={s.taskInfo}>
+                  <Text style={s.taskTitle}>{task.title}</Text>
+                  <Text style={s.taskClient}>{task.client}</Text>
+                </View>
+                <Text
+                  style={[
+                    s.taskEarnings,
+                    task.status === 'cancelled' && { color: Colors.textTertiary },
+                  ]}
+                >
+                  {task.earnings}
                 </Text>
               </View>
-              <Icon name="chevron-forward" size={16} color={Colors.textTertiary} />
-            </View>
-          </TouchableOpacity>
-        ))}
+              <View style={s.taskBottom}>
+                <View
+                  style={[
+                    s.statusBadge,
+                    {
+                      backgroundColor:
+                        task.status === 'active'
+                          ? Colors.infoLight
+                          : task.status === 'completed'
+                            ? Colors.successLight
+                            : Colors.errorLight,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      s.statusText,
+                      {
+                        color:
+                          task.status === 'active'
+                            ? Colors.info
+                            : task.status === 'completed'
+                              ? Colors.success
+                              : Colors.error,
+                      },
+                    ]}
+                  >
+                    {task.status.charAt(0).toUpperCase() + task.status.slice(1)}
+                  </Text>
+                </View>
+                <Icon name="chevron-forward" size={16} color={Colors.textTertiary} />
+              </View>
+            </TouchableOpacity>
+          ))
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -302,4 +289,21 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.full,
   },
   statusText: { ...Typography.caption1, fontWeight: '600' },
+  emptyWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: Spacing.xxl,
+    gap: Spacing.s,
+  },
+  emptyIcon: {
+    width: 72,
+    height: 72,
+    borderRadius: BorderRadius.xl,
+    backgroundColor: Colors.surfaceSecondary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: Spacing.s,
+  },
+  emptyTitle: { ...Typography.headline, color: Colors.textPrimary },
+  emptyText: { ...Typography.subhead, color: Colors.textTertiary, textAlign: 'center' },
 });

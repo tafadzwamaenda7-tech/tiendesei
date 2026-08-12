@@ -24,8 +24,8 @@ export default function TaskerProfileScreen() {
     return () => clearTimeout(timer);
   }, []);
 
-  const tasker = mockTaskers.find((t) => t.id === id) || mockTaskers[0];
-  const isFavorite = favoriteTaskers.includes(tasker.id);
+  const tasker = mockTaskers.find((t) => t.id === id);
+  const reviews = mockTaskerReviews.filter((r) => r.taskerId === id);
 
   if (loading) {
     return (
@@ -44,6 +44,38 @@ export default function TaskerProfileScreen() {
       </SafeAreaView>
     );
   }
+
+  if (!tasker) {
+    return (
+      <SafeAreaView style={s.safe}>
+        <View style={s.header}>
+          <TouchableOpacity onPress={() => safeBack()} style={s.backBtn}>
+            <Icon name="chevron-back" size={22} color={Colors.textPrimary} />
+          </TouchableOpacity>
+          <Text style={s.headerTitle}>Tasker Profile</Text>
+          <View style={s.favoriteBtn} />
+        </View>
+        <View
+          style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: Spacing.l }}
+        >
+          <Icon name="search-outline" size={48} color={Colors.textTertiary} />
+          <Text style={[Typography.headline, { color: Colors.textPrimary, marginTop: Spacing.m }]}>
+            Tasker not found
+          </Text>
+          <Text
+            style={[
+              Typography.caption1,
+              { color: Colors.textTertiary, textAlign: 'center', marginTop: Spacing.xs },
+            ]}
+          >
+            We couldn't find tasker {id}.
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const isFavorite = favoriteTaskers.includes(tasker.id);
 
   return (
     <SafeAreaView style={s.safe}>
@@ -131,31 +163,37 @@ export default function TaskerProfileScreen() {
           </View>
         </View>
 
-        <Text style={s.sectionTitle}>Reviews ({mockTaskerReviews.length})</Text>
-        {mockTaskerReviews.map((review) => (
-          <View key={review.id} style={s.reviewCard}>
-            <View style={s.reviewHeader}>
-              <View style={[s.reviewAvatar, { backgroundColor: SemanticColors.errandsLight }]}>
-                <Icon name="person" size={14} color={SemanticColors.errands} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={s.reviewerName}>{review.userName}</Text>
-              </View>
-              <Text style={s.reviewDate}>{review.date}</Text>
-            </View>
-            <View style={s.starsRow}>
-              {[1, 2, 3, 4, 5].map((star) => (
-                <Icon
-                  key={star}
-                  name="star"
-                  size={14}
-                  color={star <= review.rating ? Colors.star : Colors.border}
-                />
-              ))}
-            </View>
-            <Text style={s.reviewText}>{review.text}</Text>
+        <Text style={s.sectionTitle}>Reviews ({reviews.length})</Text>
+        {reviews.length === 0 ? (
+          <View style={s.card}>
+            <Text style={s.bio}>No reviews yet for {tasker.name}.</Text>
           </View>
-        ))}
+        ) : (
+          reviews.map((review) => (
+            <View key={review.id} style={s.reviewCard}>
+              <View style={s.reviewHeader}>
+                <View style={[s.reviewAvatar, { backgroundColor: SemanticColors.errandsLight }]}>
+                  <Icon name="person" size={14} color={SemanticColors.errands} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.reviewerName}>{review.userName}</Text>
+                </View>
+                <Text style={s.reviewDate}>{review.date}</Text>
+              </View>
+              <View style={s.starsRow}>
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <Icon
+                    key={star}
+                    name="star"
+                    size={14}
+                    color={star <= review.rating ? Colors.star : Colors.border}
+                  />
+                ))}
+              </View>
+              <Text style={s.reviewText}>{review.text}</Text>
+            </View>
+          ))
+        )}
 
         <View style={{ height: Spacing.xxxl }} />
       </ScrollView>
@@ -174,7 +212,7 @@ export default function TaskerProfileScreen() {
           onPress={() =>
             router.push({
               pathname: '/errands/service-form',
-              params: { serviceId: 'cleaning' },
+              params: { serviceId: 'house_cleaning' },
             } as any)
           }
           activeOpacity={0.85}

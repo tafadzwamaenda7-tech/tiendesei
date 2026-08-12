@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   View,
   Text,
@@ -10,14 +10,18 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeBack } from '../../src/utils/navigation';
-import { Colors } from '../../src/theme/colors';
+import { Colors, SemanticColors } from '../../src/theme/colors';
 import { Typography } from '../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../src/theme/spacing';
-import { Icon } from '../../src/components/Icon';
+import { Icon, ModeIcons } from '../../src/components/Icon';
+import { CheckoutSteps } from '../../src/components/checkout/CheckoutSteps';
+import { getCheckoutConfig } from '../../src/config/checkoutConfig';
 import { useApp } from '../../src/store/AppContext';
+import type { Mode } from '../../src/types';
 import { SkeletonLoader } from '../../src/components/SkeletonLoader';
+import { Toast } from '../../src/components/Toast';
 
-const STEPS = ['Pickup/Delivery', 'Address', 'Payment', 'Review'];
+const { steps: STEPS, paymentMethods: PAYMENT_OPTIONS, accent } = getCheckoutConfig('shop');
 
 const SAVED_ADDRESSES = [
   { id: 'home', label: 'Home', address: '123 Main St, Harare', icon: 'home' },
@@ -28,17 +32,6 @@ const DELIVERY_METHODS = [
   { id: 'standard', label: 'Standard', time: '30-45 min', fee: 2.0 },
   { id: 'express', label: 'Express', time: '15-20 min', fee: 4.5 },
   { id: 'scheduled', label: 'Scheduled', time: 'Pick a time', fee: 1.5 },
-];
-
-const PAYMENT_OPTIONS = [
-  { id: 'ecocash', label: 'EcoCash', detail: '077 123 4567', icon: 'phone-portrait' },
-  { id: 'card', label: 'Visa / Mastercard', detail: '**** 1234', icon: 'card' },
-  {
-    id: 'joint',
-    label: 'Joint Account',
-    detail: 'Shared wallet, $234.00 available',
-    icon: 'people',
-  },
 ];
 
 const SHOP_ADDRESS = '78 Samora Machel Ave, Harare';
@@ -61,15 +54,99 @@ const SPLIT_PAYER_CONTACTS = [
   { id: 'p2', name: 'Tatenda K.', phone: '078 345 6789', amount: 0, avatar: 'TK' },
 ];
 
+const MODE_META: Record<Mode, { label: string; color: string }> = {
+  ride: { label: 'Ride & Parcel', color: SemanticColors.ride },
+  shop: { label: 'Shop & Grocery', color: SemanticColors.shop },
+  eat: { label: 'Eat', color: SemanticColors.eat },
+  errands: { label: 'Errands', color: SemanticColors.errands },
+};
+
+const MODE_FULFILLMENT_OPTIONS: Record<
+  Mode,
+  { id: string; label: string; desc: string; icon: string }[]
+> = {
+  shop: [
+    {
+      id: 'tasker',
+      label: 'Assign a Tasker',
+      desc: 'A tasker shops and delivers for you',
+      icon: 'person-outline',
+    },
+    {
+      id: 'courier',
+      label: 'Courier Delivery',
+      desc: 'A driver picks up from the shop',
+      icon: 'car-outline',
+    },
+    {
+      id: 'pickup',
+      label: 'Pick Up Myself',
+      desc: 'I will collect it in person',
+      icon: 'walk-outline',
+    },
+  ],
+  eat: [
+    {
+      id: 'delivery',
+      label: 'Food Delivery',
+      desc: 'Delivered hot to your door',
+      icon: 'bicycle-outline',
+    },
+    {
+      id: 'pickup',
+      label: 'Pick Up Myself',
+      desc: 'Collect from the restaurant',
+      icon: 'walk-outline',
+    },
+  ],
+  errands: [
+    {
+      id: 'tasker',
+      label: 'Assign a Tasker',
+      desc: 'A tasker runs the errand for you',
+      icon: 'person-outline',
+    },
+  ],
+  ride: [
+    {
+      id: 'courier',
+      label: 'Courier Pickup',
+      desc: 'A driver picks up the parcel',
+      icon: 'car-outline',
+    },
+    {
+      id: 'ride',
+      label: 'Hail a Ride',
+      desc: 'Match with a nearby driver',
+      icon: 'car-outline',
+    },
+  ],
+};
+
+const MODE_FULFILLMENT_DEFAULTS: Record<Mode, string> = {
+  shop: 'courier',
+  eat: 'delivery',
+  errands: 'tasker',
+  ride: 'courier',
+};
+
 export default function CheckoutScreen() {
   const router = useRouter();
   const safeBack = useSafeBack();
-  const { cart, clearCart, placeOrder } = useApp();
+  const {
+    cart,
+    clearCart,
+    placeOrder,
+    createOrderEscrow,
+    splitOrderPayment,
+    walletBalance,
+    deductFromWallet,
+  } = useApp();
 
   const [currentStep, setCurrentStep] = useState(0);
   const [fulfillment, setFulfillment] = useState<'pickup' | 'delivery'>('pickup');
   const [selectedAddress, setSelectedAddress] = useState('home');
-  const [selectedDelivery, setSelectedDelivery] = useState('standard');
+  const [selectedDelivery] = useState('standard');
   const [paymentPayer, setPaymentPayer] = useState<'self' | 'someone'>('self');
   const [recipientContact, setRecipientContact] = useState('');
   const [selectedPayment, setSelectedPayment] = useState('ecocash');
@@ -77,7 +154,23 @@ export default function CheckoutScreen() {
   const [selectedPickupSlot, setSelectedPickupSlot] = useState('asap');
   const [splitEnabled, setSplitEnabled] = useState(false);
   const [splitPayers, setSplitPayers] = useState(SPLIT_PAYER_CONTACTS);
+  const [fulfillments, setFulfillments] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
+  const [toast, setToast] = useState<{ message: string; type: 'error' | 'success' } | null>(null);
+  const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showToast = React.useCallback((message: string, type: 'error' | 'success' = 'error') => {
+    setToast({ message, type });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 2500);
+  }, []);
+
+  React.useEffect(
+    () => () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    },
+    []
+  );
 
   useEffect(() => {
     const t = setTimeout(() => setLoading(false), 600);
@@ -101,6 +194,9 @@ export default function CheckoutScreen() {
   const selectedDeliveryData = DELIVERY_METHODS.find((d) => d.id === selectedDelivery);
   const selectedPaymentData = PAYMENT_OPTIONS.find((p) => p.id === selectedPayment);
 
+  const cartModes = useMemo(() => Array.from(new Set(cart.map((i) => i.mode))) as Mode[], [cart]);
+  const fulfillmentFor = (mode: Mode) => fulfillments[mode] ?? MODE_FULFILLMENT_DEFAULTS[mode];
+
   const handleNext = () => {
     if (currentStep < 3) setCurrentStep(currentStep + 1);
   };
@@ -115,7 +211,18 @@ export default function CheckoutScreen() {
 
   const handlePlaceOrder = () => {
     if (cart.length === 0) return;
-    placeOrder({
+    if (walletBalance.usd < total) {
+      showToast(
+        `Insufficient wallet balance — you have $${walletBalance.usd.toFixed(2)}, order is $${total.toFixed(2)}`
+      );
+      return;
+    }
+    const deducted = deductFromWallet({ usd: total, zig: 0 });
+    if (!deducted) {
+      showToast('Payment failed — try again');
+      return;
+    }
+    const orderId = placeOrder({
       items: [...cart],
       subtotal,
       deliveryFee,
@@ -124,61 +231,31 @@ export default function CheckoutScreen() {
       paymentMethod: selectedPaymentData?.label ?? 'EcoCash',
       deliveryAddress:
         fulfillment === 'pickup' ? SHOP_ADDRESS : (selectedAddressData?.address ?? ''),
+      fulfillmentMode: fulfillment,
+      fulfillments: cartModes.reduce((acc, m) => ({ ...acc, [m]: fulfillmentFor(m) }), {}),
     });
+    const escrow = createOrderEscrow(
+      orderId,
+      'shop',
+      {
+        payeeId: 'shop',
+        payeeName: cart[0]?.vendor || 'Shop',
+        role: 'shop',
+        amount: subtotal,
+      },
+      total
+    );
+    if (escrow && splitEnabled) {
+      const splits = splitPayers
+        .filter((p) => p.amount > 0)
+        .map((p) => ({ payeeId: p.id, payeeName: p.name, amount: p.amount }));
+      if (splits.length > 0) {
+        splitOrderPayment(orderId, splits);
+      }
+    }
     clearCart();
     router.replace('/receipt');
   };
-
-  const renderStepIndicator = () => (
-    <View style={s.stepIndicatorContainer}>
-      {STEPS.map((step, index) => {
-        const isCompleted = index < currentStep;
-        const isActive = index === currentStep;
-        const isUpcoming = index > currentStep;
-        return (
-          <React.Fragment key={step}>
-            <View style={s.stepItem}>
-              <View
-                style={[
-                  s.stepCircle,
-                  isCompleted && s.stepCircleCompleted,
-                  isActive && s.stepCircleActive,
-                ]}
-              >
-                {isCompleted ? (
-                  <Icon name="checkmark" size={14} color={Colors.white} />
-                ) : (
-                  <Text
-                    style={[
-                      s.stepNumber,
-                      isActive && s.stepNumberActive,
-                      isUpcoming && s.stepNumberUpcoming,
-                    ]}
-                  >
-                    {index + 1}
-                  </Text>
-                )}
-              </View>
-              <Text
-                style={[
-                  s.stepLabel,
-                  isCompleted && s.stepLabelCompleted,
-                  isActive && s.stepLabelActive,
-                  isUpcoming && s.stepLabelUpcoming,
-                ]}
-                numberOfLines={1}
-              >
-                {step}
-              </Text>
-            </View>
-            {index < STEPS.length - 1 && (
-              <View style={[s.stepConnector, index < currentStep && s.stepConnectorCompleted]} />
-            )}
-          </React.Fragment>
-        );
-      })}
-    </View>
-  );
 
   const renderFulfillmentStep = () => {
     const options = [
@@ -196,70 +273,136 @@ export default function CheckoutScreen() {
       },
     ];
     return (
-      <View style={s.section}>
-        <Text style={s.sectionTitle}>How will you receive your order?</Text>
-        {options.map((opt) => {
-          const isActive = fulfillment === opt.id;
-          return (
-            <TouchableOpacity
-              key={opt.id}
-              style={[s.optionCard, isActive && s.optionCardActive]}
-              onPress={() => setFulfillment(opt.id as 'pickup' | 'delivery')}
-              activeOpacity={0.7}
-            >
-              <View style={[s.optionIconCircle, isActive && s.optionIconCircleActive]}>
-                <Icon name={opt.icon} size={18} color={isActive ? Colors.white : Colors.primary} />
-              </View>
-              <View style={s.optionInfo}>
-                <Text style={s.optionLabel}>{opt.label}</Text>
-                <Text style={s.optionDetail}>{opt.desc}</Text>
-              </View>
-              <View style={[s.radioOuter, isActive && s.radioOuterActive]}>
-                {isActive && <View style={s.radioInner} />}
-              </View>
-            </TouchableOpacity>
-          );
-        })}
-
-        {fulfillment === 'delivery' && (
-          <View style={s.infoCard}>
-            <Text style={s.infoCardTitle}>Delivery Options</Text>
-            {DELIVERY_METHODS.map((method) => (
-              <View key={method.id} style={s.deliveryMethodRow}>
-                <View style={s.deliveryMethodInfo}>
-                  <Text style={s.deliveryMethodLabel}>{method.label}</Text>
-                  <Text style={s.deliveryMethodTime}>{method.time}</Text>
+      <>
+        <View style={s.section}>
+          <Text style={s.sectionTitle}>How will you receive your order?</Text>
+          {options.map((opt) => {
+            const isActive = fulfillment === opt.id;
+            return (
+              <TouchableOpacity
+                key={opt.id}
+                style={[s.optionCard, isActive && s.optionCardActive]}
+                onPress={() => setFulfillment(opt.id as 'pickup' | 'delivery')}
+                activeOpacity={0.7}
+              >
+                <View style={[s.optionIconCircle, isActive && s.optionIconCircleActive]}>
+                  <Icon
+                    name={opt.icon}
+                    size={18}
+                    color={isActive ? Colors.white : Colors.primary}
+                  />
                 </View>
-                <Text style={s.deliveryMethodFee}>${method.fee.toFixed(2)}</Text>
+                <View style={s.optionInfo}>
+                  <Text style={s.optionLabel}>{opt.label}</Text>
+                  <Text style={s.optionDetail}>{opt.desc}</Text>
+                </View>
+                <View style={[s.radioOuter, isActive && s.radioOuterActive]}>
+                  {isActive && <View style={s.radioInner} />}
+                </View>
+              </TouchableOpacity>
+            );
+          })}
+
+          {fulfillment === 'delivery' && (
+            <View style={s.infoCard}>
+              <Text style={s.infoCardTitle}>Delivery Options</Text>
+              {DELIVERY_METHODS.map((method) => (
+                <View key={method.id} style={s.deliveryMethodRow}>
+                  <View style={s.deliveryMethodInfo}>
+                    <Text style={s.deliveryMethodLabel}>{method.label}</Text>
+                    <Text style={s.deliveryMethodTime}>{method.time}</Text>
+                  </View>
+                  <Text style={s.deliveryMethodFee}>${method.fee.toFixed(2)}</Text>
+                </View>
+              ))}
+              <View style={s.infoNote}>
+                <Icon name="information-circle" size={14} color={Colors.textTertiary} />
+                <Text style={s.infoNoteText}>
+                  Free returns within 30 days. Full refund if item is unopened and in original
+                  packaging.
+                </Text>
+              </View>
+            </View>
+          )}
+
+          {fulfillment === 'pickup' && (
+            <View style={s.infoCard}>
+              <View style={s.infoNote}>
+                <Icon name="checkmark-circle" size={14} color={Colors.success} />
+                <Text style={s.infoNoteText}>
+                  Free in-store pickup. Ready in 15 minutes. Bring your order confirmation QR code.
+                </Text>
+              </View>
+              <View style={s.infoNote}>
+                <Icon name="refresh-circle" size={14} color={Colors.info} />
+                <Text style={s.infoNoteText}>
+                  30-day return policy. Full refund for unopened items. Exchanges accepted in-store.
+                </Text>
+              </View>
+            </View>
+          )}
+        </View>
+
+        {cartModes.length > 1 && (
+          <View style={s.section}>
+            <Text style={s.sectionTitle}>Assign Fulfillment</Text>
+            <Text style={s.assignSubtitle}>
+              Your cart spans multiple services — assign who fulfils each part of this order.
+            </Text>
+            {cartModes.map((mode) => (
+              <View key={mode} style={s.modeFulfillCard}>
+                <View style={s.modeFulfillHeader}>
+                  <View style={[s.modeIconCircle, { backgroundColor: MODE_META[mode].color }]}>
+                    <Icon
+                      name={ModeIcons[mode].name}
+                      size={16}
+                      color={Colors.white}
+                      family={ModeIcons[mode].family}
+                    />
+                  </View>
+                  <Text style={s.modeFulfillLabel}>{MODE_META[mode].label}</Text>
+                </View>
+                {MODE_FULFILLMENT_OPTIONS[mode].map((opt) => {
+                  const isActive = fulfillmentFor(mode) === opt.id;
+                  return (
+                    <TouchableOpacity
+                      key={opt.id}
+                      style={[s.assignOption, isActive && s.assignOptionActive]}
+                      onPress={() => setFulfillments((prev) => ({ ...prev, [mode]: opt.id }))}
+                      activeOpacity={0.7}
+                    >
+                      <Icon
+                        name={opt.icon}
+                        size={16}
+                        color={isActive ? MODE_META[mode].color : Colors.textSecondary}
+                      />
+                      <View style={s.assignOptionInfo}>
+                        <Text style={[s.assignOptionLabel, isActive && s.assignOptionLabelActive]}>
+                          {opt.label}
+                        </Text>
+                        <Text style={s.assignOptionDesc}>{opt.desc}</Text>
+                      </View>
+                      <View
+                        style={[
+                          s.assignRadio,
+                          isActive && s.assignRadioActive,
+                          isActive && { borderColor: MODE_META[mode].color },
+                        ]}
+                      >
+                        {isActive && (
+                          <View
+                            style={[s.assignRadioDot, { backgroundColor: MODE_META[mode].color }]}
+                          />
+                        )}
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
             ))}
-            <View style={s.infoNote}>
-              <Icon name="information-circle" size={14} color={Colors.textTertiary} />
-              <Text style={s.infoNoteText}>
-                Free returns within 30 days. Full refund if item is unopened and in original
-                packaging.
-              </Text>
-            </View>
           </View>
         )}
-
-        {fulfillment === 'pickup' && (
-          <View style={s.infoCard}>
-            <View style={s.infoNote}>
-              <Icon name="checkmark-circle" size={14} color={Colors.success} />
-              <Text style={s.infoNoteText}>
-                Free in-store pickup. Ready in 15 minutes. Bring your order confirmation QR code.
-              </Text>
-            </View>
-            <View style={s.infoNote}>
-              <Icon name="refresh-circle" size={14} color={Colors.info} />
-              <Text style={s.infoNoteText}>
-                30-day return policy. Full refund for unopened items. Exchanges accepted in-store.
-              </Text>
-            </View>
-          </View>
-        )}
-      </View>
+      </>
     );
   };
 
@@ -577,6 +720,34 @@ export default function CheckoutScreen() {
         </View>
       </View>
 
+      {cartModes.length > 1 && (
+        <View style={s.reviewCard}>
+          <Text style={s.assignReviewTitle}>Fulfillment Assignment</Text>
+          {cartModes.map((mode, i) => (
+            <React.Fragment key={mode}>
+              {i > 0 && <View style={s.reviewDivider} />}
+              <View style={s.reviewRow}>
+                <View style={[s.assignModeIcon, { backgroundColor: MODE_META[mode].color }]}>
+                  <Icon
+                    name={ModeIcons[mode].name}
+                    size={14}
+                    color={Colors.white}
+                    family={ModeIcons[mode].family}
+                  />
+                </View>
+                <View style={s.reviewInfo}>
+                  <Text style={s.reviewLabel}>{MODE_META[mode].label}</Text>
+                  <Text style={s.reviewValue}>
+                    {MODE_FULFILLMENT_OPTIONS[mode].find((o) => o.id === fulfillmentFor(mode))
+                      ?.label ?? '—'}
+                  </Text>
+                </View>
+              </View>
+            </React.Fragment>
+          ))}
+        </View>
+      )}
+
       <View style={s.priceCard}>
         <View style={s.priceRow}>
           <Text style={s.priceLabel}>Subtotal</Text>
@@ -602,6 +773,22 @@ export default function CheckoutScreen() {
         <View style={s.priceRow}>
           <Text style={s.totalLabel}>Grand Total</Text>
           <Text style={s.totalValue}>${total.toFixed(2)}</Text>
+        </View>
+        <View style={s.walletRow}>
+          <Icon
+            name="wallet"
+            size={14}
+            color={walletBalance.usd >= total ? Colors.success : Colors.error}
+          />
+          <Text
+            style={[
+              s.walletText,
+              { color: walletBalance.usd >= total ? Colors.success : Colors.error },
+            ]}
+          >
+            Wallet balance: ${walletBalance.usd.toFixed(2)} ·{' '}
+            {walletBalance.usd >= total ? 'Available' : 'Insufficient for this order'}
+          </Text>
         </View>
       </View>
 
@@ -640,7 +827,7 @@ export default function CheckoutScreen() {
             <View style={[s.escrowDot, { backgroundColor: Colors.textTertiary }]} />
             <Text style={s.escrowLabel}>Platform Commission</Text>
           </View>
-          <Text style={s.escrowValue}>${(subtotal * 0.05).toFixed(2)}</Text>
+          <Text style={s.escrowValue}>${(subtotal * 0.08).toFixed(2)}</Text>
         </View>
         {fulfillment === 'delivery' && (
           <View style={s.escrowNote}>
@@ -704,7 +891,7 @@ export default function CheckoutScreen() {
           <View style={s.headerSpacer} />
         </View>
 
-        {renderStepIndicator()}
+        <CheckoutSteps steps={STEPS} current={currentStep} accent={accent.color} />
 
         <ScrollView
           style={s.scrollView}
@@ -731,6 +918,12 @@ export default function CheckoutScreen() {
             <Text style={s.trustText}>Secured by Tiendesei Escrow</Text>
           </View>
         </View>
+        <Toast
+          message={toast?.message ?? ''}
+          visible={!!toast}
+          onHide={() => setToast(null)}
+          type={toast?.type}
+        />
       </View>
     </SafeAreaView>
   );
@@ -767,71 +960,6 @@ const s = StyleSheet.create({
   },
   headerSpacer: {
     width: 44,
-  },
-  stepIndicatorContainer: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'center',
-    paddingHorizontal: Spacing.l,
-    paddingVertical: Spacing.l,
-    backgroundColor: Colors.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.borderLight,
-  },
-  stepItem: {
-    alignItems: 'center',
-    width: 68,
-  },
-  stepCircle: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: Colors.surfaceSecondary,
-  },
-  stepCircleActive: {
-    backgroundColor: Colors.primary,
-  },
-  stepCircleCompleted: {
-    backgroundColor: Colors.success,
-  },
-  stepNumber: {
-    ...Typography.footnote,
-    fontWeight: '600',
-    color: Colors.textTertiary,
-  },
-  stepNumberActive: {
-    color: Colors.white,
-  },
-  stepNumberUpcoming: {
-    color: Colors.textTertiary,
-  },
-  stepLabel: {
-    ...Typography.caption2,
-    marginTop: Spacing.xs,
-    color: Colors.textTertiary,
-    textTransform: 'none',
-  },
-  stepLabelActive: {
-    color: Colors.primary,
-    fontWeight: '600',
-  },
-  stepLabelCompleted: {
-    color: Colors.success,
-  },
-  stepLabelUpcoming: {
-    color: Colors.textTertiary,
-  },
-  stepConnector: {
-    flex: 1,
-    height: 2,
-    backgroundColor: Colors.border,
-    marginTop: 16,
-    marginHorizontal: Spacing.xxs,
-  },
-  stepConnectorCompleted: {
-    backgroundColor: Colors.success,
   },
   scrollView: {
     flex: 1,
@@ -1095,6 +1223,19 @@ const s = StyleSheet.create({
   totalValue: {
     ...Typography.title2,
     color: Colors.primary,
+  },
+  walletRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: Spacing.s,
+    paddingTop: Spacing.s,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: Colors.border,
+  },
+  walletText: {
+    ...Typography.caption1,
+    fontWeight: '600',
   },
   bottomBar: {
     backgroundColor: Colors.surface,
@@ -1367,5 +1508,96 @@ const s = StyleSheet.create({
     ...Typography.subhead,
     fontWeight: '600',
     color: Colors.primary,
+  },
+  assignSubtitle: {
+    ...Typography.caption1,
+    color: Colors.textTertiary,
+    marginBottom: Spacing.m,
+    marginTop: -Spacing.s,
+  },
+  modeFulfillCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.m,
+    padding: Spacing.m,
+    marginBottom: Spacing.m,
+    borderWidth: 1,
+    borderColor: Colors.borderLight,
+    ...Shadow.xs,
+  },
+  modeFulfillHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.s,
+    marginBottom: Spacing.m,
+  },
+  modeIconCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: BorderRadius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modeFulfillLabel: {
+    ...Typography.subhead,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  assignOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.s,
+    paddingVertical: Spacing.ms,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: Colors.border,
+  },
+  assignOptionActive: {},
+  assignOptionInfo: {
+    flex: 1,
+  },
+  assignOptionLabel: {
+    ...Typography.subhead,
+    fontWeight: '500',
+    color: Colors.textPrimary,
+  },
+  assignOptionLabelActive: {
+    color: Colors.textPrimary,
+    fontWeight: '600',
+  },
+  assignOptionDesc: {
+    ...Typography.caption2,
+    color: Colors.textTertiary,
+    marginTop: Spacing.xxxs,
+  },
+  assignRadio: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    borderColor: Colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  assignRadioActive: {
+    borderColor: Colors.primary,
+  },
+  assignRadioDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: Colors.primary,
+  },
+  assignReviewTitle: {
+    ...Typography.subhead,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginBottom: Spacing.s,
+  },
+  assignModeIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: BorderRadius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: -Spacing.xs,
   },
 });

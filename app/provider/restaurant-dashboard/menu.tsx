@@ -11,25 +11,14 @@ import { useSafeBack } from '../../../src/utils/navigation';
 import { useApp } from '../../../src/store/AppContext';
 import { RoleSwitcher } from '../../../src/components/RoleSwitcher';
 
-const MENU_CATEGORIES = ['All', 'Mains', 'Pizza', 'Drinks', 'Sides'];
-
-const MOCK_ITEMS = [
-  { id: 'm1', name: 'Chicken & Chips', price: '$8.50', category: 'Mains', available: true },
-  { id: 'm2', name: 'Burger Meal', price: '$10.00', category: 'Mains', available: true },
-  { id: 'm3', name: 'Pizza Large', price: '$14.00', category: 'Pizza', available: true },
-  { id: 'm4', name: 'Pizza Medium', price: '$10.00', category: 'Pizza', available: true },
-  { id: 'm5', name: 'Milkshake', price: '$4.00', category: 'Drinks', available: false },
-  { id: 'm6', name: 'Coke 500ml', price: '$1.50', category: 'Drinks', available: true },
-  { id: 'm7', name: 'Fries Large', price: '$3.50', category: 'Sides', available: true },
-  { id: 'm8', name: 'Coleslaw', price: '$2.00', category: 'Sides', available: true },
-];
-
 export default function MenuScreen() {
   const router = useRouter();
   const safeBack = useSafeBack();
+  const { menuItems, toggleMenuItemAvailability } = useApp();
   const [activeCategory, setActiveCategory] = useState('All');
-  const [items, setItems] = useState(MOCK_ITEMS);
   const [loading, setLoading] = useState(true);
+
+  const MENU_CATEGORIES = ['All', ...Array.from(new Set(menuItems.map((i) => i.category)))];
 
   useEffect(() => {
     const timer = setTimeout(() => setLoading(false), 600);
@@ -68,10 +57,10 @@ export default function MenuScreen() {
   }
 
   const filtered =
-    activeCategory === 'All' ? items : items.filter((i) => i.category === activeCategory);
+    activeCategory === 'All' ? menuItems : menuItems.filter((i) => i.category === activeCategory);
 
   function toggleAvailability(id: string) {
-    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, available: !i.available } : i)));
+    toggleMenuItemAvailability(id);
   }
 
   return (
@@ -111,37 +100,38 @@ export default function MenuScreen() {
 
       <ScrollView contentContainerStyle={s.scrollContent} showsVerticalScrollIndicator={false}>
         {filtered.map((item) => (
-          <View key={item.id} style={[s.menuCard, !item.available && s.menuCardDisabled]}>
+          <View key={item.id} style={[s.menuCard, item.available === false && s.menuCardDisabled]}>
             <View style={s.menuLeft}>
               <View
                 style={[
                   s.menuImage,
                   {
-                    backgroundColor: item.available
-                      ? SemanticColors.eatLight
-                      : Colors.surfaceSecondary,
+                    backgroundColor:
+                      item.available === false ? Colors.surfaceSecondary : SemanticColors.eatLight,
                   },
                 ]}
               >
                 <Icon
                   name="restaurant"
                   size={20}
-                  color={item.available ? SemanticColors.eat : Colors.textTertiary}
+                  color={item.available === false ? Colors.textTertiary : SemanticColors.eat}
                 />
               </View>
               <View style={s.menuInfo}>
-                <Text style={[s.menuName, !item.available && { color: Colors.textTertiary }]}>
+                <Text
+                  style={[s.menuName, item.available === false && { color: Colors.textTertiary }]}
+                >
                   {item.name}
                 </Text>
                 <Text style={s.menuCategory}>{item.category}</Text>
-                <Text style={s.menuPrice}>{item.price}</Text>
+                <Text style={s.menuPrice}>${item.price.toFixed(2)}</Text>
               </View>
             </View>
             <Switch
-              value={item.available}
+              value={item.available !== false}
               onValueChange={() => toggleAvailability(item.id)}
               trackColor={{ false: Colors.border, true: SemanticColors.eatMuted }}
-              thumbColor={item.available ? SemanticColors.eat : Colors.textMuted}
+              thumbColor={item.available !== false ? SemanticColors.eat : Colors.textMuted}
               ios_backgroundColor={Colors.border}
             />
           </View>

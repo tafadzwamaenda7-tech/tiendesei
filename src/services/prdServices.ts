@@ -482,10 +482,17 @@ export function getTriggerDefinition(event: TriggerEvent): TriggerDefinition | u
   return TRIGGER_DEFINITIONS.find((t) => t.event === event);
 }
 
+let triggerCounter = 0;
+
+function uniqueSuffix(): string {
+  triggerCounter = (triggerCounter + 1) % 1296;
+  return `${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}-${triggerCounter.toString(36).toUpperCase()}`;
+}
+
 export function executeTrigger(event: TriggerEvent, details: Record<string, any>): TriggerLog {
   const def = getTriggerDefinition(event);
   return {
-    id: `TL-${Date.now().toString(36).toUpperCase()}`,
+    id: `TL-${uniqueSuffix()}`,
     triggerId: def?.id ?? 'UNKNOWN',
     event,
     condition: def?.condition ?? '',
@@ -506,7 +513,7 @@ export function createDeletionRequest(
   const scheduled = new Date(now);
   scheduled.setDate(scheduled.getDate() + 30);
   return {
-    id: `DEL-${Date.now().toString(36).toUpperCase()}`,
+    id: `DEL-${uniqueSuffix()}`,
     userId,
     reason,
     feedback,
@@ -518,7 +525,7 @@ export function createDeletionRequest(
 
 export function createDeletionLog(userId: string, action: string, details: string): DeletionLog {
   return {
-    id: `DL-${Date.now().toString(36).toUpperCase()}`,
+    id: `DL-${uniqueSuffix()}`,
     userId,
     action,
     details,

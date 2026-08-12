@@ -79,6 +79,7 @@ export interface JwtTicketPayload {
   alightingStop: string;
   departureTime: string;
   issuedAt: string;
+  expiresAt: string;
   fare: number;
   signature: string;
 }
@@ -234,6 +235,7 @@ export function signTicket(payload: Omit<JwtTicketPayload, 'signature'>): JwtTic
     payload.routeId,
     payload.seat,
     payload.departureTime,
+    payload.expiresAt,
     payload.fare,
   ].join('|');
   const signature = `sig_${btoa(data)
@@ -242,9 +244,21 @@ export function signTicket(payload: Omit<JwtTicketPayload, 'signature'>): JwtTic
   return { ...payload, signature };
 }
 
-export function verifyTicket(ticket: JwtTicketPayload, expectedTicketId: string): boolean {
-  if (ticket.ticketId !== expectedTicketId) return false;
-  return ticket.signature.startsWith('sig_');
+export function verifyTicket(
+  ticket: JwtTicketPayload,
+  expectedTicketId: string,
+  nowMs: number = Date.now()
+): { valid: boolean; reason?: 'ticket_mismatch' | 'invalid_signature' | 'expired' } {
+  if (ticket.ticketId !== expectedTicketId) {
+    return { valid: false, reason: 'ticket_mismatch' };
+  }
+  if (!ticket.signature.startsWith('sig_')) {
+    return { valid: false, reason: 'invalid_signature' };
+  }
+  if (nowMs >= Date.parse(ticket.expiresAt)) {
+    return { valid: false, reason: 'expired' };
+  }
+  return { valid: true };
 }
 
 // KOMBI-013: overload prevention — conductor [+Cash] locks at capacity

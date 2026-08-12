@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet, SafeAreaView } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeBack } from '../../src/utils/navigation';
@@ -6,19 +6,11 @@ import { Colors } from '../../src/theme/colors';
 import { Typography } from '../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../src/theme/spacing';
 import { Icon } from '../../src/components/Icon';
-import { ThemeMode, getThemeColors } from '../../src/theme/darkColors';
 import { SkeletonLoader, SkeletonCard } from '../../src/components/SkeletonLoader';
-
-const THEME_OPTIONS: { label: string; value: ThemeMode }[] = [
-  { label: 'Light', value: 'light' },
-  { label: 'Dark', value: 'dark' },
-  { label: 'System', value: 'dark' },
-];
 
 export default function DarkModeDemoScreen() {
   const router = useRouter();
   const safeBack = useSafeBack();
-  const [themeMode, setThemeMode] = useState<ThemeMode>('light');
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     const timer = setTimeout(() => setLoading(false), 600);
@@ -38,7 +30,7 @@ export default function DarkModeDemoScreen() {
     );
   }
 
-  const c = getThemeColors(themeMode);
+  const c = Colors;
 
   return (
     <SafeAreaView style={[s.safe, { backgroundColor: c.background }]}>
@@ -59,31 +51,6 @@ export default function DarkModeDemoScreen() {
           contentContainerStyle={s.scrollContent}
           showsVerticalScrollIndicator={false}
         >
-          <View style={[s.section, { marginTop: Spacing.m }]}>
-            <Text style={[s.sectionLabel, { color: c.textTertiary }]}>THEME</Text>
-            <View style={[s.themeCard, { backgroundColor: c.surface }, Shadow.xs]}>
-              <View style={[s.themeToggle, { backgroundColor: c.surfaceSecondary }]}>
-                {THEME_OPTIONS.map((opt) => (
-                  <TouchableOpacity
-                    key={opt.label}
-                    style={[s.themeBtn, themeMode === opt.value && { backgroundColor: c.primary }]}
-                    activeOpacity={0.7}
-                    onPress={() => setThemeMode(opt.value)}
-                  >
-                    <Text
-                      style={[
-                        s.themeBtnText,
-                        { color: themeMode === opt.value ? '#212121' : c.textSecondary },
-                      ]}
-                    >
-                      {opt.label}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-          </View>
-
           <View style={s.section}>
             <Text style={[s.sectionLabel, { color: c.textTertiary }]}>PREVIEW</Text>
 

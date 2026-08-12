@@ -27,6 +27,14 @@ const DASHBOARDS: DashboardEntry[] = [
     description: 'Ride earnings, trips',
   },
   {
+    key: 'owner',
+    label: 'Owner',
+    icon: 'business',
+    route: '/provider/owner-dashboard',
+    gradient: ['#00695C', '#4CAF50'] as const,
+    description: 'Live operations, revenue, activity',
+  },
+  {
     key: 'growth',
     label: 'Driver Growth',
     icon: 'trending-up',

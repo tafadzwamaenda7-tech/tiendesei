@@ -19,7 +19,6 @@ import { Icon } from '../../src/components/Icon';
 import { SkeletonLoader } from '../../src/components/SkeletonLoader';
 import { UnifiedSearchBar } from '../../src/components/UnifiedSearchBar';
 import { useApp } from '../../src/store/AppContext';
-import { useDemoStore } from '../../src/store/demoStore';
 import { haptics } from '../../src/utils/haptics';
 
 const { width: W } = Dimensions.get('window');
@@ -111,8 +110,9 @@ function formatReviews(n: number): string {
 export default function EatScreen() {
   const router = useRouter();
   const safeBack = useSafeBack();
-  const { cartCount } = useApp();
-  const { restaurants, orders, addOrder } = useDemoStore();
+  const { cartCount, flashDeals } = useApp();
+  const restaurants = RESTAURANTS;
+  const activeFlashDeal = flashDeals.find((d) => d.mode === 'eat' && d.active);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
 
@@ -198,18 +198,37 @@ export default function EatScreen() {
             {CATEGORIES.map((cat, idx) => (
               <TouchableOpacity
                 key={idx}
-                style={[s.catChip, { backgroundColor: cat.color + '15' }]}
+                style={[s.catChip, { borderColor: cat.color + '30' }]}
                 activeOpacity={0.7}
                 onPress={() => haptics.selection()}
               >
-                <Icon name={cat.icon} size={16} color={cat.color} />
-                <Text style={[s.catLabel, { color: cat.color }]}>{cat.label}</Text>
+                <View style={[s.catIconWrap, { backgroundColor: cat.color }]}>
+                  <Icon name={cat.icon} size={15} color={Colors.white} />
+                </View>
+                <Text style={s.catLabel}>{cat.label}</Text>
               </TouchableOpacity>
             ))}
           </ScrollView>
         </View>
 
         {/* Promos */}
+        {activeFlashDeal && (
+          <View style={s.flashBanner}>
+            <View style={s.flashIconWrap}>
+              <Icon name="flame" size={20} color={Colors.white} />
+            </View>
+            <View style={s.flashContent}>
+              <Text style={s.flashTitle}>Bvisa Flash Deal</Text>
+              <Text style={s.flashSub}>
+                {activeFlashDeal.title} — {activeFlashDeal.discountPct}% off
+              </Text>
+            </View>
+            <View style={s.flashBadge}>
+              <Text style={s.flashBadgeText}>LIVE</Text>
+            </View>
+          </View>
+        )}
+
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -218,14 +237,14 @@ export default function EatScreen() {
           {PROMOS.map((p, idx) => (
             <TouchableOpacity
               key={idx}
-              style={[s.promoCard, { backgroundColor: p.color + '12' }]}
+              style={[s.promoCard, { borderColor: p.color + '25' }]}
               activeOpacity={0.85}
             >
-              <View style={[s.promoIconWrap, { backgroundColor: p.color + '25' }]}>
-                <Icon name="pricetag" size={18} color={p.color} />
+              <View style={[s.promoIconWrap, { backgroundColor: p.color }]}>
+                <Icon name="pricetag" size={18} color={Colors.white} />
               </View>
               <View>
-                <Text style={[s.promoTitle, { color: p.color }]}>{p.title}</Text>
+                <Text style={s.promoTitle}>{p.title}</Text>
                 <Text style={s.promoSub}>{p.subtitle}</Text>
               </View>
               <Icon name="chevron-forward" size={16} color={p.color} />
@@ -341,22 +360,63 @@ const s = StyleSheet.create({
   catChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    height: 36,
+    gap: 8,
+    paddingHorizontal: 12,
+    height: 40,
     borderRadius: BorderRadius.full,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
   },
-  catLabel: { fontSize: 13, fontWeight: '600' },
+  catIconWrap: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  catLabel: { fontSize: 13, fontWeight: '600', color: Colors.textPrimary },
 
   promoRow: { flexDirection: 'row', gap: 10, paddingLeft: PAD, marginTop: Spacing.m },
+  flashBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.s,
+    backgroundColor: '#D32F2F',
+    borderRadius: BorderRadius.m,
+    padding: Spacing.m,
+    marginHorizontal: PAD,
+    marginTop: Spacing.m,
+    ...Shadow.sm,
+  },
+  flashIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: BorderRadius.full,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  flashContent: { flex: 1 },
+  flashTitle: { fontSize: 15, fontWeight: '800', color: Colors.white },
+  flashSub: { fontSize: 11, color: 'rgba(255,255,255,0.9)', fontWeight: '500', marginTop: 2 },
+  flashBadge: {
+    backgroundColor: 'rgba(255,255,255,0.25)',
+    borderRadius: BorderRadius.full,
+    paddingHorizontal: Spacing.s,
+    paddingVertical: Spacing.xxs,
+  },
+  flashBadgeText: { fontSize: 10, fontWeight: '800', color: Colors.white, letterSpacing: 1 },
   promoCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     paddingHorizontal: 14,
-    height: 56,
-    borderRadius: BorderRadius.m,
-    minWidth: 220,
+    height: 60,
+    borderRadius: BorderRadius.l,
+    minWidth: 230,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    ...Shadow.xs,
   },
   promoIconWrap: {
     width: 36,
@@ -365,7 +425,7 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  promoTitle: { fontSize: 14, fontWeight: '700' },
+  promoTitle: { fontSize: 14, fontWeight: '700', color: Colors.textPrimary },
   promoSub: { fontSize: 11, color: Colors.textTertiary, fontWeight: '500', marginTop: 1 },
 
   restaurantGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },

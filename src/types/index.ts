@@ -1,5 +1,73 @@
 export type Mode = 'ride' | 'shop' | 'eat' | 'errands';
 
+// ============================================
+// B2B Marketplace Types
+// ============================================
+export interface B2BOrder {
+  id: string;
+  supplierId: string;
+  supplierName: string;
+  items: { productName: string; quantity: number; unitPrice: number }[];
+  totalAmount: number;
+  status: 'pending' | 'confirmed' | 'processing' | 'shipped' | 'delivered' | 'cancelled';
+  paymentMethod: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ============================================
+// Intelligence Report Types
+// ============================================
+export interface IntelligenceReport {
+  id: string;
+  title: string;
+  summary: string;
+  category: 'spending' | 'trend' | 'recommendation' | 'alert' | 'insight';
+  metrics: Record<string, number>;
+  createdAt: string;
+}
+
+// ============================================
+// Master Order Chain Types (Orchestrate)
+// ============================================
+export interface MasterOrderChainStep {
+  id: string;
+  type: Mode;
+  providerName: string;
+  description: string;
+  amount: number;
+  status: string;
+  created_at: string;
+  completed_at?: string;
+}
+
+export interface MasterOrderChain {
+  id: string;
+  userId: string;
+  title: string;
+  steps: MasterOrderChainStep[];
+  totalAmount: number;
+  status: 'active' | 'completed' | 'cancelled';
+  escrowHold: number;
+  paymentMethod: string;
+  created_at: string;
+  updated_at: string;
+}
+
+// ============================================
+// Parcel Delivery Types
+// ============================================
+export interface ParcelDeliveryOption {
+  id: string;
+  name: string;
+  description: string;
+  maxWeight: number;
+  price: Price;
+  estimatedTime: string;
+  courier: string;
+  trackingAvailable: boolean;
+}
+
 export type UserRole =
   | 'client'
   | 'shop'
@@ -9,7 +77,6 @@ export type UserRole =
   | 'admin'
   | 'support'
   | 'vendor'
-  | 'business_provider'
   | 'worker';
 
 export interface RoleInfo {
@@ -203,6 +270,7 @@ export interface MenuItem {
   popular?: boolean;
   dietary?: string[];
   chefsSpecial?: boolean;
+  available?: boolean;
 }
 
 export interface Modifier {
@@ -250,18 +318,29 @@ export interface ServiceField {
   unit?: string;
   required?: boolean;
   addons?: { name: string; price: number }[];
+  section?: string;
 }
+
+export type ServiceCategory = 'Care' | 'Cleaning' | 'Trade' | 'Logistics' | 'Shopping' | 'Outdoor';
 
 export interface ServiceConfig {
   id: string;
   name: string;
   iconName: string;
   description: string;
+  category: ServiceCategory;
   color: string;
   lightBg: string;
   pricingModel: 'hourly' | 'fixed' | 'distance' | 'per_item' | 'fixed_plus_items';
   basePrice: number;
   priceUnit: string;
+  rating: number;
+  reviewCount: number;
+  durationLabel: string;
+  bookingWindow: string;
+  emergencySupported: boolean;
+  typicalTasks: string[];
+  requirements: string[];
   fields: ServiceField[];
   workflow: string[];
   taskCount: number;
@@ -291,6 +370,7 @@ export interface CommunityPost {
   location: string;
   timestamp: string;
   responses: number;
+  likes: number;
 }
 
 export interface TaskerReview {
@@ -300,6 +380,7 @@ export interface TaskerReview {
   rating: number;
   text: string;
   date: string;
+  taskerId?: string;
 }
 
 // Extended task for errands state management
@@ -312,6 +393,7 @@ export interface ErrandTask {
   description: string;
   formValues: Record<string, any>;
   addOns: { name: string; price: number }[];
+  workflow?: string[];
   schedule: string;
   time: string;
   duration: number;
@@ -358,6 +440,19 @@ export interface ErrandsChatMessage {
   text: string;
   timestamp: string;
   read: boolean;
+}
+
+export interface ErrandService {
+  id: string;
+  name: string;
+  iconName: string;
+  description: string;
+  color: string;
+  category: string;
+  basePrice: number;
+  pricingModel: 'hourly' | 'fixed' | 'distance' | 'per_item' | 'fixed_plus_items';
+  estimatedDuration: string;
+  popular: boolean;
 }
 
 // BiteSight - TikTok-meets-DoorDash food video discovery
@@ -609,6 +704,7 @@ export interface ChatThread {
   lastMessage: string;
   timestamp: string;
   unreadCount: number;
+  messages: ChatMessage[];
 }
 
 export interface Notification {
@@ -1121,4 +1217,107 @@ export interface DriverBlockInfo {
   blockedUntil: string | null;
   remaining: string | null;
   isPermanent: boolean;
+}
+
+// ============================================
+// Worker (Job Board) Types
+// ============================================
+export interface Job {
+  id: string;
+  title: string;
+  employer: string;
+  location: string;
+  pay: string;
+  type: string;
+  urgency: 'Urgent' | 'Normal';
+  status: 'open' | 'closed' | 'filled';
+  description?: string;
+  postedAt: string;
+}
+
+export interface JobApplication {
+  id: string;
+  jobId: string;
+  jobTitle: string;
+  employer: string;
+  status: 'pending' | 'Interview' | 'accepted' | 'rejected';
+  appliedAt: string;
+}
+
+// ============================================
+// Wallet / Analytics / Memories / Kombi / Parcel Types
+// ============================================
+
+export interface WalletTransaction {
+  id: string;
+  type: 'credit' | 'debit' | 'transfer' | 'payment' | 'refund' | 'payout' | 'topup';
+  amount: number;
+  currency: 'USD' | 'ZiG';
+  description: string;
+  category?: string;
+  counterparty?: string;
+  method?: string;
+  status: 'pending' | 'completed' | 'failed';
+  createdAt: string;
+}
+
+export interface Transaction {
+  id: string;
+  type: string;
+  title: string;
+  description?: string;
+  amount: number;
+  currency: 'USD' | 'ZiG';
+  status: 'pending' | 'completed' | 'failed' | 'refunded';
+  date: string;
+  counterparty?: string;
+}
+
+export interface Memory {
+  id: string;
+  title: string;
+  description: string;
+  category: 'milestone' | 'photo' | 'event' | 'note' | 'achievement';
+  date: string;
+  photoUrl?: string;
+  icon?: string;
+  color?: string;
+}
+
+export interface KombiRoute {
+  id: string;
+  name: string;
+  from: string;
+  to: string;
+  stops: string[];
+  departureTime: string;
+  arrivalTime: string;
+  priceUsd: number;
+  priceZig: number;
+  availableSeats: number;
+  operator: string;
+  duration: string;
+  status: 'scheduled' | 'on_time' | 'delayed' | 'arrived';
+}
+
+export interface Shipment {
+  id: string;
+  trackingNumber: string;
+  sender: { name: string; phone: string; address: string };
+  recipient: { name: string; phone: string; address: string };
+  item: { description: string; weight: number; category: string; value: number };
+  status: 'pending' | 'pickup' | 'in_transit' | 'out_for_delivery' | 'delivered' | 'exception';
+  timeline: { status: string; timestamp: string; location: string }[];
+  carrier: string;
+  estimatedDelivery: string;
+  createdAt: string;
+}
+
+declare module 'react-native' {
+  interface ViewStyle {
+    textShadow?: string;
+  }
+  interface TextStyle {
+    textShadow?: string;
+  }
 }

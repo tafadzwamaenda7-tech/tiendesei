@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState, useRef } from 'react';
 import {
   SafeAreaView,
   View,
@@ -7,29 +7,49 @@ import {
   TouchableOpacity,
   StyleSheet,
   StatusBar,
+  Animated,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useSafeBack } from '../../src/utils/navigation';
+import { useApp } from '../../src/store/AppContext';
 import { Colors } from '../../src/theme/colors';
 import { Typography } from '../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../src/theme/spacing';
 import { Icon, IconCircle } from '../../src/components/Icon';
-import { InteractiveMap } from '../../src/components/InteractiveMap';
+import { TrackingMap } from '../../src/components/TrackingMap';
 import {
   MOCK_SHIPMENTS,
   MOCK_COURIER,
   MOCK_TIMELINE,
   STATUS_META,
 } from '../../src/data/parcelMock';
+import { HARARE_CENTER } from '../../src/services/osm';
+import type { MapCoord } from '../../src/components/map/MapOverlays';
+import { USE_NATIVE_DRIVER } from '../../src/utils/animations';
 
 export default function ParcelTrack() {
   const router = useRouter();
   const safeBack = useSafeBack();
   const { id } = useLocalSearchParams<{ id?: string }>();
-  const shipment = MOCK_SHIPMENTS.find((s) => s.id === id) ?? MOCK_SHIPMENTS[0];
+  const { parcelShipments, orderEscrows, completeParcelShipment, fireTrigger } = useApp();
+  const shipment =
+    parcelShipments.find((s) => s.id === id) ??
+    MOCK_SHIPMENTS.find((s) => s.id === id) ??
+    parcelShipments[0] ??
+    MOCK_SHIPMENTS[0];
   const meta = STATUS_META[shipment.status];
   const courier = MOCK_COURIER;
   const courierName = shipment.courier || courier.name;
+  const escrow = orderEscrows[shipment.id];
+
+  const handleMarkDelivered = () => {
+    completeParcelShipment(shipment.id);
+    fireTrigger('delivery.delivered', {
+      shipmentId: shipment.id,
+      courier: shipment.courier,
+      item: shipment.item,
+    });
+  };
 
   const actions = [
     { id: 'chat', label: 'Chat', icon: 'chatbubbles', route: '/ride/parcel-chat' },
@@ -37,6 +57,47 @@ export default function ParcelTrack() {
     { id: 'track', label: 'Track', icon: 'navigate', route: '/ride/parcel-location' },
     { id: 'help', label: 'Help', icon: 'help-circle', route: null },
   ];
+
+  // Live courier route (origin → destination) with an animated vehicle.
+  const liveRoute = useMemo<MapCoord[]>(() => {
+    const start = {
+      latitude: HARARE_CENTER.lat + 0.004,
+      longitude: HARARE_CENTER.lng - 0.006,
+    };
+    const end = {
+      latitude: HARARE_CENTER.lat - 0.005,
+      longitude: HARARE_CENTER.lng + 0.006,
+    };
+    const route: MapCoord[] = [];
+    const steps = 14;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      route.push({
+        latitude: start.latitude + (end.latitude - start.latitude) * t,
+        longitude: start.longitude + (end.longitude - start.longitude) * t,
+      });
+    }
+    return route;
+  }, []);
+
+  const progressAnim = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const anim = Animated.loop(
+      Animated.timing(progressAnim, {
+        toValue: 1,
+        duration: 26000,
+        useNativeDriver: USE_NATIVE_DRIVER,
+      })
+    );
+    anim.start();
+    return () => anim.stop();
+  }, [progressAnim]);
+
+  const [progress, setProgress] = useState(0.5);
+  useEffect(() => {
+    const id = progressAnim.addListener(({ value }) => setProgress(value));
+    return () => progressAnim.removeListener(id);
+  }, [progressAnim]);
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -102,11 +163,8 @@ export default function ParcelTrack() {
 
         <Text style={styles.sectionTitle}>Live Location</Text>
         <View style={styles.mapWrap}>
-          <InteractiveMap
+          <TrackingMap
             height={180}
-            showGrid={false}
-            showCenterPin={false}
-            title={shipment.to}
             pins={[
               {
                 id: 'courier',
@@ -127,6 +185,7 @@ export default function ParcelTrack() {
                 label: shipment.to.split(',')[0],
               },
             ]}
+            liveVehicle={{ route: liveRoute, progress, color: Colors.success }}
           />
         </View>
 
@@ -172,6 +231,56 @@ export default function ParcelTrack() {
           </View>
         </View>
 
+        {escrow && (
+          <View style={[styles.orderCard, styles.escrowCard]}>
+            <View style={styles.escrowHeader}>
+              <Text style={styles.orderTitle}>Payment Escrow</Text>
+              <View
+                style={[
+                  styles.statusPill,
+                  { backgroundColor: escrow.status === 'held' ? '#FFF7ED' : '#ECFDF5' },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.statusText,
+                    {
+                      color: escrow.status === 'held' ? '#D97706' : Colors.success,
+                    },
+                  ]}
+                >
+                  {escrow.status === 'held'
+                    ? 'Held'
+                    : escrow.status === 'released'
+                      ? 'Released'
+                      : 'Refunded'}
+                </Text>
+              </View>
+            </View>
+            <Text style={styles.escrowSubtext}>
+              {escrow.status === 'held'
+                ? 'Funds are held safely until the parcel is delivered.'
+                : escrow.status === 'released'
+                  ? 'Funds have been released to the courier.'
+                  : 'Funds have been returned to your wallet.'}
+            </Text>
+            <View style={styles.orderRow}>
+              <Text style={styles.orderLabel}>Total paid</Text>
+              <Text style={styles.orderValue}>${escrow.totalAmount.toFixed(2)}</Text>
+            </View>
+            <View style={styles.orderRow}>
+              <Text style={styles.orderLabel}>Platform fee</Text>
+              <Text style={styles.orderValue}>${escrow.platformFee.toFixed(2)}</Text>
+            </View>
+            <View style={styles.orderRow}>
+              <Text style={styles.orderLabel}>Courier payout</Text>
+              <Text style={[styles.orderValue, styles.orderCost]}>
+                ${(escrow.totalAmount - escrow.platformFee).toFixed(2)}
+              </Text>
+            </View>
+          </View>
+        )}
+
         <Text style={styles.sectionTitle}>Shipment Progress</Text>
         <View style={[styles.timeline, Shadow.sm]}>
           {MOCK_TIMELINE.map((step, index) => {
@@ -201,6 +310,17 @@ export default function ParcelTrack() {
             );
           })}
         </View>
+
+        {shipment.status === 'transit' && (
+          <TouchableOpacity
+            style={styles.markDeliveredBtn}
+            activeOpacity={0.85}
+            onPress={handleMarkDelivered}
+          >
+            <Icon name="checkmark-circle" size={18} color={Colors.white} />
+            <Text style={styles.markDeliveredText}>Mark as Delivered</Text>
+          </TouchableOpacity>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -343,4 +463,22 @@ const styles = StyleSheet.create({
   timelineStatus: { ...Typography.subheadline, color: Colors.textPrimary, fontWeight: '700' },
   timelineMeta: { ...Typography.caption2, color: Colors.textTertiary, marginTop: 2 },
   timelineLocation: { ...Typography.caption2, color: Colors.textSecondary, marginTop: 1 },
+  escrowCard: { marginTop: Spacing.m },
+  escrowHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  escrowSubtext: { ...Typography.caption1, color: Colors.textTertiary, marginBottom: Spacing.s },
+  markDeliveredBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.xs,
+    backgroundColor: Colors.primary,
+    borderRadius: BorderRadius.l,
+    paddingVertical: Spacing.m,
+    marginTop: Spacing.l,
+  },
+  markDeliveredText: { ...Typography.headline, color: Colors.white },
 });

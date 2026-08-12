@@ -8,22 +8,19 @@ import { Typography } from '../../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../../src/theme/spacing';
 import { Icon } from '../../../src/components/Icon';
 import { useApp } from '../../../src/store/AppContext';
+import { mockServiceCatalog } from '../../../src/data/mockData';
+import { getWorkflowSteps, getWorkflowIndex } from '../../../src/services/errandWorkflows';
 import { SkeletonLoader, SkeletonCard } from '../../../src/components/SkeletonLoader';
-
-const TIMELINE_STEPS = [
-  { key: 'posted', label: 'Posted', desc: 'Task published to job board.' },
-  { key: 'accepted', label: 'Accepted', desc: 'Tasker has accepted the task.' },
-  { key: 'en_route', label: 'En Route', desc: 'Tasker is on the way.' },
-  { key: 'in_progress', label: 'In Progress', desc: 'Task is being completed.' },
-  { key: 'completed', label: 'Complete', desc: 'Task finished successfully.' },
-];
-
-const STATUS_ORDER = ['posted', 'accepted', 'en_route', 'in_progress', 'completed'];
 
 function getCategoryIcon(cat: string) {
   if (cat === 'household_help') return 'broom';
   if (cat === 'logistics') return 'bicycle';
   if (cat === 'personal_shopping') return 'cart';
+  if (cat === 'Cleaning') return 'brush';
+  if (cat === 'Logistics') return 'bicycle';
+  if (cat === 'Trade') return 'hammer';
+  if (cat === 'Shopping') return 'cart';
+  if (cat === 'Outdoor') return 'leaf';
   if (cat === 'Home') return 'broom';
   if (cat === 'Delivery') return 'bicycle';
   if (cat === 'Care') return 'paw';
@@ -42,7 +39,7 @@ export default function TaskDetailsScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const safeBack = useSafeBack();
-  const { getErrandsTask, cancelErrandsTask } = useApp();
+  const { getErrandsTask, cancelErrandsTask, orderEscrows } = useApp();
 
   const [loading, setLoading] = useState(true);
 
@@ -52,6 +49,7 @@ export default function TaskDetailsScreen() {
   }, []);
 
   const task = getErrandsTask(id || '');
+  const escrow = orderEscrows[id || ''];
 
   if (!task) {
     return (
@@ -105,11 +103,14 @@ export default function TaskDetailsScreen() {
     );
   }
 
-  const currentIdx = STATUS_ORDER.indexOf(task.status === 'posted' ? 'posted' : task.status);
+  const catalogService = mockServiceCatalog.find((svc) => svc.id === task.serviceId);
+  const workflowTokens = task.workflow ?? catalogService?.workflow;
+  const steps = getWorkflowSteps(workflowTokens);
+  const currentIdx = getWorkflowIndex(task.status, workflowTokens);
   const assigned = task.status !== 'posted';
 
-  const statusColor = (step: string) => {
-    const idx = STATUS_ORDER.indexOf(step);
+  const statusColor = (stepKey: string) => {
+    const idx = steps.findIndex((st) => st.key === stepKey);
     if (idx < currentIdx) return Colors.success;
     if (idx === currentIdx) return SemanticColors.errands;
     return Colors.border;
@@ -240,10 +241,21 @@ export default function TaskDetailsScreen() {
           </View>
         )}
 
+        {task.status !== 'posted' && task.status !== 'completed' && task.status !== 'cancelled' && (
+          <TouchableOpacity
+            style={s.trackBtn}
+            activeOpacity={0.85}
+            onPress={() => router.push(`/errands/tracking/${task.id}`)}
+          >
+            <Icon name="navigate" size={20} color={Colors.white} />
+            <Text style={s.trackBtnText}>Track Task</Text>
+          </TouchableOpacity>
+        )}
+
         <Text style={s.sectionLabel}>Status Timeline</Text>
         <View style={s.timelineCard}>
-          {TIMELINE_STEPS.map((step, i) => {
-            const isLast = i === TIMELINE_STEPS.length - 1;
+          {steps.map((step, i) => {
+            const isLast = i === steps.length - 1;
             const isCompleted = i < currentIdx;
             const isCurrent = i === currentIdx;
             const color = statusColor(step.key);
@@ -254,14 +266,11 @@ export default function TaskDetailsScreen() {
                     {isCompleted ? (
                       <Icon name="checkmark" size={14} color={Colors.white} />
                     ) : (
-                      <Text
-                        style={[
-                          s.timelineNum,
-                          (isCurrent || isCompleted) && { color: Colors.white },
-                        ]}
-                      >
-                        {i + 1}
-                      </Text>
+                      <Icon
+                        name={step.icon}
+                        size={13}
+                        color={isCurrent ? Colors.white : Colors.textTertiary}
+                      />
                     )}
                   </View>
                   {!isLast && (
@@ -295,17 +304,54 @@ export default function TaskDetailsScreen() {
             <View style={s.escrowIconWrap}>
               <Icon name="shield-checkmark-outline" size={18} color={SemanticColors.errands} />
             </View>
-            <Text style={s.escrowTitle}>Payment held in escrow</Text>
+            <Text style={s.escrowTitle}>
+              {escrow
+                ? escrow.status === 'released'
+                  ? 'Payment released to tasker'
+                  : escrow.status === 'refunded'
+                    ? 'Payment refunded'
+                    : 'Payment held in escrow'
+                : 'Payment held in escrow'}
+            </Text>
           </View>
           <View style={s.escrowBreakdown}>
             <View style={s.escrowItem}>
               <Text style={s.escrowLabel}>Tasker</Text>
-              <Text style={s.escrowValue}>${(task.budget * 0.9).toFixed(2)} (90%)</Text>
+              <Text style={s.escrowValue}>
+                ${(escrow ? escrow.totalAmount - escrow.platformFee : task.budget * 0.9).toFixed(2)}{' '}
+                (90%)
+              </Text>
             </View>
             <View style={s.escrowItem}>
               <Text style={s.escrowLabel}>Tiendesei Commission</Text>
-              <Text style={s.escrowValue}>${(task.budget * 0.1).toFixed(2)} (10%)</Text>
+              <Text style={s.escrowValue}>
+                ${(escrow ? escrow.platformFee : task.budget * 0.1).toFixed(2)} (10%)
+              </Text>
             </View>
+            {escrow && (
+              <View style={s.escrowItem}>
+                <Text style={s.escrowLabel}>Status</Text>
+                <Text
+                  style={[
+                    s.escrowValue,
+                    {
+                      color:
+                        escrow.status === 'released'
+                          ? Colors.success
+                          : escrow.status === 'refunded'
+                            ? Colors.error
+                            : SemanticColors.errands,
+                    },
+                  ]}
+                >
+                  {escrow.status === 'released'
+                    ? 'Released'
+                    : escrow.status === 'refunded'
+                      ? 'Refunded'
+                      : 'Held'}
+                </Text>
+              </View>
+            )}
           </View>
         </View>
 
@@ -468,6 +514,18 @@ const s = StyleSheet.create({
     minHeight: 44,
   },
   chatBtnText: { ...Typography.caption1, fontWeight: '600', color: SemanticColors.errands },
+  trackBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: 52,
+    backgroundColor: SemanticColors.errands,
+    borderRadius: BorderRadius.m,
+    gap: Spacing.s,
+    marginBottom: Spacing.m,
+    ...Shadow.sm,
+  },
+  trackBtnText: { ...Typography.subhead, fontWeight: '700', color: Colors.white },
   sectionLabel: {
     ...Typography.subhead,
     fontWeight: '700',
@@ -492,7 +550,6 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  timelineNum: { ...Typography.caption1, fontWeight: '700', color: Colors.textTertiary },
   timelineLine: { width: 2, flex: 1, minHeight: 24 },
   timelineContent: { flex: 1, paddingBottom: Spacing.m },
   timelineLabel: { ...Typography.subhead, fontWeight: '600', color: Colors.textPrimary },

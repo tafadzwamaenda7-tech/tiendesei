@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   SafeAreaView,
   View,
@@ -20,7 +20,9 @@ import { Typography } from '../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../src/theme/spacing';
 import { Icon } from '../../src/components/Icon';
 import { StickyBottomBar } from '../../src/components/ride/RideKit';
+import { useApp } from '../../src/store/AppContext';
 import { haptics } from '../../src/utils/haptics';
+import { USE_NATIVE_DRIVER } from '../../src/utils/animations';
 
 interface DriverBid {
   id: string;
@@ -97,12 +99,25 @@ const DRIVER_BIDS: DriverBid[] = [
 export default function DriverOffersScreen() {
   const router = useRouter();
   const safeBack = useSafeBack();
-  const { pickup, dropoff, mode } = useLocalSearchParams<{
+  const { pickup, dropoff, mode, item, recipientName, weight, fare } = useLocalSearchParams<{
     pickup?: string;
     dropoff?: string;
     mode?: string;
+    item?: string;
+    recipientName?: string;
+    weight?: string;
+    fare?: string;
   }>();
   const isParcel = mode === 'parcel';
+  const {
+    activeRide,
+    setActiveRide,
+    clearActiveRide,
+    createRideEscrow,
+    addParcelShipment,
+    createOrderEscrow,
+    dispatchCandidates,
+  } = useApp();
   const [declined, setDeclined] = useState<string[]>([]);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [accepted, setAccepted] = useState<string | null>(null);
@@ -110,19 +125,56 @@ export default function DriverOffersScreen() {
   const [seconds, setSeconds] = useState(COUNTDOWN_SEC);
   const [offerUsd, setOfferUsd] = useState(BASE_FARE);
   const [offerInput, setOfferInput] = useState(BASE_FARE.toFixed(2));
+  const [offers, setOffers] = useState<DriverBid[]>(DRIVER_BIDS);
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const barAnim = useRef(new Animated.Value(1)).current;
+
+  const refreshOffers = useCallback(() => {
+    const candidates = dispatchCandidates(activeRide?.id ?? 'RIDE-REQ', 'ride');
+    const next = candidates.map((c, i) => {
+      const baseFare = isParcel
+        ? parseFloat(String(fare ?? '0')) || BASE_FARE
+        : (activeRide?.fare?.usd ?? BASE_FARE);
+      return {
+        id: c.providerId,
+        name: c.name,
+        photo: `https://i.pravatar.cc/96?img=${((i * 7 + 12) % 60) + 5}`,
+        rating: c.rating,
+        rides: 600 + i * 150,
+        vehicle: c.vehicle,
+        plate: `ACK ${3100 + i * 137}`,
+        etaMin: c.etaMinutes,
+        bidUsd: Math.max(BASE_FARE, Math.round((baseFare - i * 0.5) * 100) / 100),
+        distanceKm: c.distanceKm,
+        topRated: i === 0,
+      };
+    });
+    if (next.length > 0) setOffers(next);
+  }, [dispatchCandidates, activeRide, isParcel, fare]);
 
   useEffect(() => {
     const pulse = Animated.loop(
       Animated.sequence([
-        Animated.timing(pulseAnim, { toValue: 1.15, duration: 900, useNativeDriver: true }),
-        Animated.timing(pulseAnim, { toValue: 1, duration: 900, useNativeDriver: true }),
+        Animated.timing(pulseAnim, {
+          toValue: 1.15,
+          duration: 900,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 900,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
       ])
     );
     pulse.start();
     return () => pulse.stop();
   }, [pulseAnim]);
+
+  useEffect(() => {
+    refreshOffers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (!watching) {
@@ -141,6 +193,7 @@ export default function DriverOffersScreen() {
         if (finished && isActive && watching) {
           setSeconds(COUNTDOWN_SEC);
           barAnim.setValue(1);
+          refreshOffers();
           animate();
         }
       });
@@ -154,9 +207,9 @@ export default function DriverOffersScreen() {
       clearInterval(timer);
       barAnim.stopAnimation();
     };
-  }, [watching, barAnim]);
+  }, [watching, barAnim, refreshOffers]);
 
-  const activeBids = DRIVER_BIDS.filter((d) => !declined.includes(d.id));
+  const activeBids = offers.filter((d) => !declined.includes(d.id));
   const lowestBid =
     activeBids.length > 0 ? Math.min(...activeBids.map((b) => b.bidUsd)) : BASE_FARE;
   const barWidth = barAnim.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] });
@@ -165,6 +218,59 @@ export default function DriverOffersScreen() {
     if (accepted) return;
     haptics.impact('medium');
     setAccepted(driver.id);
+    if (isParcel) {
+      const shipment = addParcelShipment({
+        item: item || 'Parcel',
+        from: pickup || '123 Main St, Harare',
+        to: dropoff || '456 High St, Harare',
+        customer: recipientName || 'Recipient',
+        orderCostUsd: driver.bidUsd,
+        weightKg: parseFloat(weight || '0') || 0,
+        quantity: 1,
+        courier: driver.name,
+      });
+      createOrderEscrow(
+        shipment.id,
+        'parcel',
+        {
+          payeeId: `driver_${driver.id}`,
+          payeeName: driver.name,
+          role: 'courier',
+          amount: driver.bidUsd,
+        },
+        driver.bidUsd
+      );
+    } else if (activeRide) {
+      const initials = driver.name
+        .split(' ')
+        .map((p) => p[0])
+        .join('')
+        .slice(0, 2)
+        .toUpperCase();
+      setActiveRide({
+        ...activeRide,
+        status: 'accepted',
+        acceptedBidUsd: driver.bidUsd,
+        driver: {
+          name: driver.name,
+          initials,
+          rating: driver.rating,
+          rides: driver.rides,
+          vehicle: driver.vehicle,
+          plate: driver.plate,
+          phone: '+263 771 234 567',
+        },
+      });
+      createRideEscrow(
+        {
+          payeeId: `driver_${driver.id}`,
+          payeeName: driver.name,
+          role: 'driver',
+          amount: driver.bidUsd,
+        },
+        driver.bidUsd
+      );
+    }
     setTimeout(() => {
       router.push({
         pathname: '/ride/driver-confirmed',
@@ -187,11 +293,18 @@ export default function DriverOffersScreen() {
     setDeclined((prev) => [...prev, driver.id]);
   };
 
+  const handleExitSearch = () => {
+    haptics.impact('medium');
+    clearActiveRide();
+    router.replace('/ride');
+  };
+
   const handleIncreaseOffer = () => {
     haptics.impact('light');
     setWatching(true);
     setSeconds(COUNTDOWN_SEC);
     barAnim.setValue(1);
+    refreshOffers();
   };
 
   const QUICK_OFFERS = [0.5, 1.0, 2.0, 5.0];
@@ -204,6 +317,7 @@ export default function DriverOffersScreen() {
     setWatching(true);
     setSeconds(COUNTDOWN_SEC);
     barAnim.setValue(1);
+    refreshOffers();
   };
 
   const handleOfferInputSubmit = () => {
@@ -217,7 +331,6 @@ export default function DriverOffersScreen() {
   };
 
   const inBudget = (bidUsd: number) => bidUsd <= offerUsd;
-  const gapToBudget = (bidUsd: number) => Math.max(0, bidUsd - offerUsd);
 
   return (
     <SafeAreaView style={s.root}>
@@ -334,6 +447,10 @@ export default function DriverOffersScreen() {
             </View>
             <Text style={s.emptyTitle}>No more offers</Text>
             <Text style={s.emptySub}>Increase your offer or wait for new drivers to join.</Text>
+            <TouchableOpacity style={s.emptyExitBtn} activeOpacity={0.8} onPress={handleExitSearch}>
+              <Icon name="close-circle" size={16} color={SemanticColors.ride} />
+              <Text style={s.emptyExitText}>Cancel this request</Text>
+            </TouchableOpacity>
           </View>
         ) : (
           activeBids.map((driver) => {
@@ -681,6 +798,17 @@ const s = StyleSheet.create({
     marginTop: 2,
     textAlign: 'center',
   },
+  emptyExitBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.s,
+    marginTop: Spacing.m,
+    backgroundColor: SemanticColors.rideLight,
+    paddingHorizontal: Spacing.m,
+    height: 44,
+    borderRadius: BorderRadius.full,
+  },
+  emptyExitText: { ...Typography.subheadline, color: SemanticColors.ride, fontWeight: '700' },
 
   bidCard: {
     backgroundColor: Colors.surface,

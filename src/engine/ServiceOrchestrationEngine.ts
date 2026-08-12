@@ -1,8 +1,13 @@
-import { RideBooking, Order, Task, User, Location } from '../types';
-import { demoStore } from '../store/DemoStore';
+import { Order, Product, WalletTransaction } from '../types';
 
 // --- Types for Orchestration ---
-export type RidePlusMode = 'STANDARD' | 'CO_PILOT' | 'SHOP_AND_RIDE' | 'ERRAND_RUNNER' | 'CHAIN_TRIP';
+export interface Location {
+  latitude: number;
+  longitude: number;
+}
+
+export type RidePlusMode =
+  'STANDARD' | 'CO_PILOT' | 'SHOP_AND_RIDE' | 'ERRAND_RUNNER' | 'CHAIN_TRIP';
 
 export interface RidePlusConfig {
   mode: RidePlusMode;
@@ -26,13 +31,17 @@ export interface PriceBreakdown {
 const toRad = (deg: number) => deg * (Math.PI / 180);
 const EARTH_RADIUS_KM = 6371;
 
-export const calculateDistance = (lat1: number, lon1: number, lat2: number, lon2: number): number => {
+export const calculateDistance = (
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+): number => {
   const dLat = toRad(lat2 - lat1);
   const dLon = toRad(lon2 - lon1);
   const a =
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
-    Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return EARTH_RADIUS_KM * c;
 };
@@ -51,7 +60,7 @@ export const calculateRidePlusFare = (
   let base = 5.0;
   let distanceFare = routeDistance * 1.5;
   let timeFare = calculateETA(routeDistance) * 0.2;
-  
+
   let complexityPremium = 0;
   let serviceFee = 2.0;
 
@@ -70,7 +79,7 @@ export const calculateRidePlusFare = (
   }
 
   const surgeMultiplier = currentDemand > 0.8 ? 1.2 + (currentDemand - 0.8) : 1.0;
-  
+
   const total = (base + distanceFare + timeFare + complexityPremium + serviceFee) * surgeMultiplier;
 
   return {
@@ -80,7 +89,7 @@ export const calculateRidePlusFare = (
     surgeMultiplier,
     serviceFee,
     complexityPremium,
-    total: parseFloat(total.toFixed(2))
+    total: parseFloat(total.toFixed(2)),
   };
 };
 
@@ -94,13 +103,13 @@ export const validateRidePlusFeasibility = (
     // Simulate detour calculation
     const detourDistance = calculateDistance(0, 0, 1, 1); // Mock offset
     if (detourDistance > mainRouteDistance * 0.3) {
-      return { feasible: false, reason: "Detour too long for combined trip" };
+      return { feasible: false, reason: 'Detour too long for combined trip' };
     }
   }
 
   if (config.mode === 'CHAIN_TRIP' && config.chainLegs) {
     if (config.chainLegs.length > 4) {
-      return { feasible: false, reason: "Maximum 4 legs allowed in chain" };
+      return { feasible: false, reason: 'Maximum 4 legs allowed in chain' };
     }
   }
 
@@ -115,35 +124,40 @@ export interface ShopRecommendation {
 }
 
 export const generateSmartRecommendations = (
-  userId: string,
-  context: { timeOfDay: 'morning' | 'afternoon' | 'evening'; weather: 'sunny' | 'rainy'; location: Location }
+  products: Product[],
+  userHistory: WalletTransaction[],
+  context: {
+    timeOfDay: 'morning' | 'afternoon' | 'evening';
+    weather: 'sunny' | 'rainy';
+    location: Location;
+  }
 ): ShopRecommendation[] => {
-  const products = demoStore.getState().products;
-  const userHistory = demoStore.getState().transactions.filter(t => t.userId === userId);
-  
   // Hybrid scoring: Popularity + Context + History
-  return products.slice(0, 10).map(p => {
-    let score = p.rating * 10;
-    let reason = "Popular item";
+  return products
+    .slice(0, 10)
+    .map((p) => {
+      let score = p.rating * 10;
+      let reason = 'Popular item';
 
-    // Contextual boosts
-    if (context.weather === 'rainy' && p.category === 'Essentials') {
-      score += 20;
-      reason = "Great for rainy days";
-    }
-    if (context.timeOfDay === 'evening' && p.category === 'Snacks') {
-      score += 15;
-      reason = "Evening favorite";
-    }
+      // Contextual boosts
+      if (context.weather === 'rainy') {
+        score += 20;
+        reason = 'Great for rainy days';
+      }
+      if (context.timeOfDay === 'evening') {
+        score += 15;
+        reason = 'Evening favorite';
+      }
 
-    // Collaborative filtering mock
-    if (userHistory.some(t => t.items?.some(i => i.productId === p.id))) {
-      score += 25;
-      reason = "Because you bought similar items";
-    }
+      // Collaborative filtering mock
+      if (userHistory.some((t) => t.description.includes(p.name))) {
+        score += 25;
+        reason = 'Because you bought similar items';
+      }
 
-    return { productId: p.id, score, reason };
-  }).sort((a, b) => b.score - a.score);
+      return { productId: p.id, score, reason };
+    })
+    .sort((a, b) => b.score - a.score);
 };
 
 export const calculateGroupBuyDiscount = (participantCount: number, basePrice: number): number => {
@@ -156,7 +170,10 @@ export const calculateGroupBuyDiscount = (participantCount: number, basePrice: n
 // --- Eat Live Kitchen Engine ---
 export type KitchenStage = 'RECEIVED' | 'PREPARING' | 'COOKING' | 'PLATING' | 'READY' | 'PICKED_UP';
 
-export const simulateKitchenProgress = (orderId: string): Promise<void> => {
+export const simulateKitchenProgress = (
+  orderId: string,
+  onStageChange?: (orderId: string, stage: KitchenStage) => void
+): Promise<void> => {
   return new Promise((resolve) => {
     // Simulate stages with random delays
     const stages: KitchenStage[] = ['RECEIVED', 'PREPARING', 'COOKING', 'PLATING', 'READY'];
@@ -168,9 +185,9 @@ export const simulateKitchenProgress = (orderId: string): Promise<void> => {
         resolve();
         return;
       }
-      
+
       const stage = stages[currentStageIndex];
-      demoStore.updateOrder(orderId, { kitchenStage: stage });
+      if (onStageChange) onStageChange(orderId, stage);
       currentStageIndex++;
     }, 2000); // 2 seconds per stage for demo
   });
@@ -178,7 +195,10 @@ export const simulateKitchenProgress = (orderId: string): Promise<void> => {
 
 export const optimizeDeliveryRoute = (orders: Order[]): Order[] => {
   // Simple nearest-neighbor greedy algorithm for demo
-  return orders.sort((a, b) => {
+  const withAddress = orders.map(
+    (o) => o as Order & { deliveryAddress?: { lat: number; lng: number } }
+  );
+  return withAddress.sort((a, b) => {
     const distA = calculateDistance(0, 0, a.deliveryAddress?.lat || 0, a.deliveryAddress?.lng || 0);
     const distB = calculateDistance(0, 0, b.deliveryAddress?.lat || 0, b.deliveryAddress?.lng || 0);
     return distA - distB;
@@ -199,8 +219,8 @@ export interface Bid {
 export const rankBids = (bids: Bid[]): Bid[] => {
   return bids.sort((a, b) => {
     // Score = (Rating * 20) - (Price * 0.5) - (ETA * 0.2)
-    const scoreA = (a.rating * 20) - (a.amount * 0.5) - (a.eta * 0.2);
-    const scoreB = (b.rating * 20) - (b.amount * 0.5) - (b.eta * 0.2);
+    const scoreA = a.rating * 20 - a.amount * 0.5 - a.eta * 0.2;
+    const scoreB = b.rating * 20 - b.amount * 0.5 - b.eta * 0.2;
     return scoreB - scoreA; // Higher score is better
   });
 };
@@ -212,25 +232,30 @@ export const autoAssignTasker = (taskId: string, bids: Bid[]): string | null => 
 };
 
 // --- Unified Cart & Checkout Logic ---
-export const validateCartInventory = (cartItems: { productId: string; quantity: number }[]): { valid: boolean; issues: string[] } => {
+export const validateCartInventory = (
+  cartItems: { productId: string; quantity: number }[],
+  products: Product[]
+): { valid: boolean; issues: string[] } => {
   const issues: string[] = [];
-  const products = demoStore.getState().products;
 
-  cartItems.forEach(item => {
-    const product = products.find(p => p.id === item.productId);
+  cartItems.forEach((item) => {
+    const product = products.find((p) => p.id === item.productId);
     if (!product) {
       issues.push(`Product ${item.productId} not found`);
-    } else if (product.stock < item.quantity) {
-      issues.push(`${product.name} only has ${product.stock} left`);
+    } else if (!product.inStock) {
+      issues.push(`${product.name} is out of stock`);
     }
   });
 
   return { valid: issues.length === 0, issues };
 };
 
-export const calculateUnifiedCheckout = (cartItems: any[], rideConfig?: RidePlusConfig): PriceBreakdown => {
+export const calculateUnifiedCheckout = (
+  cartItems: any[],
+  rideConfig?: RidePlusConfig
+): PriceBreakdown => {
   let subtotal = 0;
-  cartItems.forEach(item => {
+  cartItems.forEach((item) => {
     subtotal += item.price * item.quantity;
   });
 
@@ -251,6 +276,6 @@ export const calculateUnifiedCheckout = (cartItems: any[], rideConfig?: RidePlus
     surgeMultiplier: 1,
     serviceFee: rideFare > 0 ? 2.0 : 0,
     complexityPremium: 0,
-    total: parseFloat(total.toFixed(2))
+    total: parseFloat(total.toFixed(2)),
   };
 };

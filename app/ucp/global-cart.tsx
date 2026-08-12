@@ -18,11 +18,31 @@ import { Spacing, BorderRadius } from '../../src/theme/spacing';
 import { Typography } from '../../src/theme/typography';
 import { SkeletonLoader, SkeletonCard } from '../../src/components/SkeletonLoader';
 import { useApp } from '../../src/store/AppContext';
+import type { BundleSuggestion } from '../../src/store/AppContext';
 
 export default function GlobalCartScreen() {
   const router = useRouter();
   const safeBack = useSafeBack();
-  const { cart, updateQuantity, removeFromCart } = useApp();
+  const {
+    cart,
+    updateQuantity,
+    removeFromCart,
+    cartSubtotalUsd,
+    cartReservation,
+    reservationMinutesLeft,
+    holdCartReservation,
+    releaseCartReservation,
+    bundleSuggestions,
+    applyBundleToCart,
+    groupBuy,
+    startGroupBuy,
+    endGroupBuy,
+    groupBuyTotalUsd,
+    groupBuySavingsUsd,
+    placeOrder,
+    createOrderEscrow,
+    clearCart,
+  } = useApp();
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     const timer = setTimeout(() => setLoading(false), 600);
@@ -52,15 +72,116 @@ export default function GlobalCartScreen() {
     items.reduce((sum, item) => sum + item.price.zig * item.qty, 0);
 
   const handleCheckout = () => {
+    const subtotal = groupBuy.active ? groupBuyTotalUsd : cartSubtotalUsd;
+    const deliveryFee = 2.5;
+    const tax = Math.round(subtotal * 0.15 * 100) / 100;
+    const total = Math.round((subtotal + deliveryFee + tax) * 100) / 100;
     Alert.alert(
       'Checkout',
-      `Place order for ${totalItems} items across ${Object.keys(cartByMerchant).length} merchants? Total: $${totalAmount.toFixed(2)} / ZW$${totalZig}`,
+      `Place order for ${totalItems} items across ${Object.keys(cartByMerchant).length} merchants? Total: $${total.toFixed(2)}`,
       [
-        { text: 'Confirm', onPress: () => Alert.alert('Success', 'Order placed!') },
+        {
+          text: 'Confirm',
+          onPress: () => {
+            holdCartReservation();
+            const orderId = placeOrder({
+              items: cart,
+              subtotal,
+              deliveryFee,
+              tax,
+              total,
+              paymentMethod: 'USD',
+              deliveryAddress: 'Home',
+              fulfillmentMode: 'delivery',
+            });
+            createOrderEscrow(
+              orderId,
+              'shop',
+              {
+                payeeId: 'merchant_ucp',
+                payeeName: 'UCP Merchants',
+                role: 'vendor',
+                amount: total,
+              },
+              total
+            );
+            clearCart();
+            releaseCartReservation();
+            endGroupBuy();
+            Alert.alert(
+              'Success',
+              `Order ${orderId} placed! Escrow held for $${total.toFixed(2)} until delivery confirms.`
+            );
+          },
+        },
         { text: 'Cancel' },
       ]
     );
   };
+
+  const renderBundleCard = (suggestion: BundleSuggestion) => (
+    <View key={suggestion.id} style={styles.bundleCard}>
+      <View style={styles.bundleIconWrap}>
+        <Icon name="git-network" size={20} color={Colors.primary} />
+      </View>
+      <View style={styles.bundleInfo}>
+        <Text style={styles.bundleTitle}>{suggestion.title}</Text>
+        <Text style={styles.bundleDesc}>{suggestion.description}</Text>
+        <View style={styles.bundlePriceRow}>
+          <Text style={styles.bundleBase}>${suggestion.baseTotalUsd.toFixed(2)}</Text>
+          <Text style={styles.bundleSave}>
+            ${suggestion.savingsUsd.toFixed(2)} off ({suggestion.savingsPct}%)
+          </Text>
+        </View>
+      </View>
+      <TouchableOpacity
+        style={styles.applyBtn}
+        activeOpacity={0.8}
+        onPress={() => {
+          applyBundleToCart(suggestion);
+          Alert.alert('Bundle applied', 'Bundle items added to your cart.');
+        }}
+      >
+        <Text style={styles.applyBtnText}>Apply</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
+  const renderGroupBuyCard = () => (
+    <View style={styles.bundleCard}>
+      <View style={styles.bundleIconWrap}>
+        <Icon name="people" size={20} color={Colors.success} />
+      </View>
+      <View style={styles.bundleInfo}>
+        <Text style={styles.bundleTitle}>Group Buy</Text>
+        {groupBuy.active ? (
+          <>
+            <Text style={styles.bundleDesc}>
+              {groupBuy.participants} participants · {groupBuy.discountPct}% off cart
+            </Text>
+            <Text style={styles.bundleSave}>
+              Save ${groupBuySavingsUsd.toFixed(2)} → ${groupBuyTotalUsd.toFixed(2)}
+            </Text>
+          </>
+        ) : (
+          <Text style={styles.bundleDesc}>Invite 2+ people to unlock up to 30% off this cart.</Text>
+        )}
+      </View>
+      {groupBuy.active ? (
+        <TouchableOpacity style={styles.applyBtnOutline} activeOpacity={0.8} onPress={endGroupBuy}>
+          <Text style={styles.applyBtnOutlineText}>End</Text>
+        </TouchableOpacity>
+      ) : (
+        <TouchableOpacity
+          style={styles.applyBtn}
+          activeOpacity={0.8}
+          onPress={() => startGroupBuy(3)}
+        >
+          <Text style={styles.applyBtnText}>Start</Text>
+        </TouchableOpacity>
+      )}
+    </View>
+  );
 
   const renderEmptyState = () => (
     <View style={styles.emptyState}>
@@ -223,6 +344,28 @@ export default function GlobalCartScreen() {
             )}
 
         {cart.length > 0 && (
+          <>
+            {cartReservation && (
+              <View style={styles.reservationBanner}>
+                <Icon name="lock-closed" size={16} color={Colors.warning} />
+                <Text style={styles.reservationText}>
+                  {cartReservation.items.length} item
+                  {cartReservation.items.length !== 1 ? 's' : ''} reserved — expiring in{' '}
+                  {reservationMinutesLeft} min
+                </Text>
+              </View>
+            )}
+
+            <View style={styles.sectionHeaderRow}>
+              <Text style={styles.sectionHeader}>Smart Bundles</Text>
+              <Text style={styles.sectionHeaderHint}>Auto-suggested</Text>
+            </View>
+            {bundleSuggestions.map((suggestion) => renderBundleCard(suggestion))}
+            {renderGroupBuyCard()}
+          </>
+        )}
+
+        {cart.length > 0 && (
           <View style={styles.totalCard}>
             <LinearGradient
               colors={[Colors.primary, Colors.primaryLight]}
@@ -235,9 +378,17 @@ export default function GlobalCartScreen() {
                 <Text style={styles.totalValue}>{totalItems}</Text>
               </View>
               <View style={styles.totalDivider} />
+              {groupBuy.active && groupBuySavingsUsd > 0 && (
+                <View style={styles.totalRow}>
+                  <Text style={styles.totalLabel}>Group Buy Discount</Text>
+                  <Text style={styles.totalSave}>-${groupBuySavingsUsd.toFixed(2)}</Text>
+                </View>
+              )}
               <View style={styles.totalRow}>
                 <Text style={styles.totalLabel}>Grand Total (USD)</Text>
-                <Text style={styles.totalValueLarge}>${totalAmount.toFixed(2)}</Text>
+                <Text style={styles.totalValueLarge}>
+                  ${(groupBuy.active ? groupBuyTotalUsd : totalAmount).toFixed(2)}
+                </Text>
               </View>
               <View style={styles.totalRow}>
                 <Text style={styles.totalLabel}>Grand Total (ZW$)</Text>
@@ -259,7 +410,9 @@ export default function GlobalCartScreen() {
             >
               <Icon name="card-outline" size={22} color={Colors.white} />
               <Text style={styles.checkoutText}>Checkout All</Text>
-              <Text style={styles.checkoutTotal}>${totalAmount.toFixed(2)}</Text>
+              <Text style={styles.checkoutTotal}>
+                ${(groupBuy.active ? groupBuyTotalUsd : totalAmount).toFixed(2)}
+              </Text>
             </LinearGradient>
           </TouchableOpacity>
         </View>
@@ -380,7 +533,69 @@ const styles = StyleSheet.create({
   },
   totalLabel: { fontSize: 14, color: 'rgba(255,255,255,0.8)' },
   totalValue: { ...Typography.callout, fontWeight: '700', color: Colors.white },
+  totalSave: { ...Typography.callout, fontWeight: '700', color: Colors.success },
   totalValueLarge: { ...Typography.title3, fontWeight: '800', color: Colors.white },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: Spacing.s,
+    marginBottom: Spacing.s,
+  },
+  sectionHeader: { ...Typography.callout, fontWeight: '700', color: Colors.textPrimary },
+  sectionHeaderHint: { ...Typography.caption2, color: Colors.textTertiary },
+  reservationBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.s,
+    backgroundColor: '#FEF3C7',
+    borderRadius: BorderRadius.m,
+    padding: Spacing.sm,
+    marginBottom: Spacing.m,
+  },
+  reservationText: { ...Typography.caption1, color: '#B45309', flex: 1 },
+  bundleCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.l,
+    padding: Spacing.m,
+    marginBottom: Spacing.s,
+  },
+  bundleIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: BorderRadius.m,
+    backgroundColor: Colors.primarySurface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bundleInfo: { flex: 1, marginLeft: Spacing.ms },
+  bundleTitle: { ...Typography.callout, fontWeight: '700', color: Colors.textPrimary },
+  bundleDesc: { ...Typography.caption1, color: '#64748B', marginTop: 2 },
+  bundlePriceRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s, marginTop: 4 },
+  bundleBase: {
+    ...Typography.footnote,
+    fontWeight: '600',
+    color: Colors.textTertiary,
+    textDecorationLine: 'line-through',
+  },
+  bundleSave: { ...Typography.footnote, fontWeight: '700', color: Colors.success },
+  applyBtn: {
+    backgroundColor: Colors.primary,
+    borderRadius: BorderRadius.m,
+    paddingHorizontal: Spacing.m,
+    paddingVertical: Spacing.sm,
+  },
+  applyBtnText: { ...Typography.caption1, fontWeight: '700', color: Colors.white },
+  applyBtnOutline: {
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    borderRadius: BorderRadius.m,
+    paddingHorizontal: Spacing.m,
+    paddingVertical: Spacing.sm,
+  },
+  applyBtnOutlineText: { ...Typography.caption1, fontWeight: '700', color: Colors.primary },
   footer: {
     padding: Spacing.m,
     paddingBottom: Spacing.xl,

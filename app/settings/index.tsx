@@ -87,7 +87,11 @@ export default function SettingsScreen() {
             </View>
             <Text style={s.profileName}>Tinashe Moyo</Text>
             <Text style={s.profilePhone}>+263 77 123 4567</Text>
-            <TouchableOpacity style={s.editBtn} activeOpacity={0.7}>
+            <TouchableOpacity
+              style={s.editBtn}
+              activeOpacity={0.7}
+              onPress={() => router.push('/profile' as any)}
+            >
               <Icon name="create-outline" size={14} color={Colors.primary} />
               <Text style={s.editBtnText}>Edit Profile</Text>
             </TouchableOpacity>
@@ -101,7 +105,7 @@ export default function SettingsScreen() {
                 iconBg={Colors.primarySurface}
                 iconColor={Colors.primary}
                 label="Personal Info"
-                onPress={() => {}}
+                onPress={() => router.push('/profile' as any)}
               />
               <SettingsItem
                 icon="location-outline"
@@ -115,14 +119,28 @@ export default function SettingsScreen() {
                 iconBg={Colors.successLight}
                 iconColor={Colors.success}
                 label="Payment Methods"
-                onPress={() => {}}
+                onPress={() => router.push('/wallet/cards' as any)}
               />
               <SettingsItem
                 icon="link-outline"
                 iconBg={Colors.warningLight}
                 iconColor={Colors.warning}
-                label="Linked Accounts"
-                onPress={() => {}}
+                label="Sub-Accounts"
+                onPress={() => router.push('/settings/subaccounts' as any)}
+              />
+              <SettingsItem
+                icon="gift-outline"
+                iconBg={Colors.errorLight}
+                iconColor={Colors.error}
+                label="Gift Cards"
+                onPress={() => router.push('/wallet/gift-cards' as any)}
+              />
+              <SettingsItem
+                icon="shield-checkmark-outline"
+                iconBg={Colors.primarySurface}
+                iconColor={Colors.primary}
+                label="Verify Identity (KYC)"
+                onPress={() => router.push('/kyc' as any)}
                 last
               />
             </View>
@@ -170,6 +188,13 @@ export default function SettingsScreen() {
                 label="Promotions"
                 value={promotionsEnabled}
                 onValueChange={setPromotionsEnabled}
+              />
+              <SettingsItem
+                icon="notifications-outline"
+                iconBg={Colors.primarySurface}
+                iconColor={Colors.primary}
+                label="Notification Preferences"
+                onPress={() => router.push('/notifications' as any)}
                 last
               />
             </View>
@@ -192,7 +217,7 @@ export default function SettingsScreen() {
                 iconColor={Colors.info}
                 label="Language"
                 value="English"
-                onPress={() => {}}
+                onPress={() => router.push('/language-demo' as any)}
               />
               <SettingsItem
                 icon="cash-outline"
@@ -201,6 +226,41 @@ export default function SettingsScreen() {
                 label="Currency"
                 value="USD"
                 onPress={() => {}}
+              />
+              <SettingsItem
+                icon="color-palette-outline"
+                iconBg={Colors.primarySurface}
+                iconColor={Colors.primary}
+                label="Screen Vibes"
+                onPress={() => router.push('/settings/screen-vibes' as any)}
+              />
+              <SettingsItem
+                icon="volume-high-outline"
+                iconBg={Colors.warningLight}
+                iconColor={Colors.warning}
+                label="Sound & Haptics"
+                onPress={() => router.push('/settings/sound-haptics' as any)}
+                last
+              />
+            </View>
+          </View>
+
+          <View style={s.section}>
+            <Text style={s.sectionTitle}>Devices & Extras</Text>
+            <View style={s.sectionCard}>
+              <SettingsItem
+                icon="grid-outline"
+                iconBg={Colors.primarySurface}
+                iconColor={Colors.primary}
+                label="Widgets"
+                onPress={() => router.push('/widgets' as any)}
+              />
+              <SettingsItem
+                icon="watch-outline"
+                iconBg={Colors.successLight}
+                iconColor={Colors.success}
+                label="Wearable"
+                onPress={() => router.push('/wearable' as any)}
                 last
               />
             </View>
@@ -278,7 +338,7 @@ export default function SettingsScreen() {
                 iconBg={Colors.successLight}
                 iconColor={Colors.success}
                 label="Business Analytics"
-                onPress={() => {}}
+                onPress={() => router.push('/analytics' as any)}
                 last
               />
             </View>
@@ -292,21 +352,21 @@ export default function SettingsScreen() {
                 iconBg={Colors.primarySurface}
                 iconColor={Colors.primary}
                 label="Help Center"
-                onPress={() => {}}
+                onPress={() => router.push('/support' as any)}
               />
               <SettingsItem
                 icon="call-outline"
                 iconBg={Colors.successLight}
                 iconColor={Colors.success}
                 label="Contact Us"
-                onPress={() => {}}
+                onPress={() => router.push('/support' as any)}
               />
               <SettingsItem
                 icon="bug-outline"
                 iconBg={Colors.errorLight}
                 iconColor={Colors.error}
                 label="Report a Bug"
-                onPress={() => {}}
+                onPress={() => router.push('/support' as any)}
               />
               <SettingsItem
                 icon="star-outline"
@@ -329,7 +389,11 @@ export default function SettingsScreen() {
                 <Text style={s.signOutText}>Sign Out</Text>
               </TouchableOpacity>
               <View style={s.dangerDivider} />
-              <TouchableOpacity style={s.deleteBtn} activeOpacity={0.7}>
+              <TouchableOpacity
+                style={s.deleteBtn}
+                activeOpacity={0.7}
+                onPress={() => router.push('/settings/account-deletion' as any)}
+              >
                 <View style={[s.dangerIconBg, { backgroundColor: Colors.errorLight }]}>
                   <Icon name="trash-outline" size={18} color={Colors.error} />
                 </View>

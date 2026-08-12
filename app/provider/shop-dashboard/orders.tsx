@@ -10,71 +10,65 @@ import { SkeletonLoader, SkeletonCard } from '../../../src/components/SkeletonLo
 import { useSafeBack } from '../../../src/utils/navigation';
 import { useApp } from '../../../src/store/AppContext';
 import { RoleSwitcher } from '../../../src/components/RoleSwitcher';
+import type { OrderHistoryEntry, OrderLifecycleStatus } from '../../../src/store/AppContext';
 
-const ORDER_TABS = ['Active', 'Completed', 'Cancelled'];
+const ORDER_TABS = ['Active', 'Completed', 'Cancelled'] as const;
 
-const MOCK_ORDERS = [
-  {
-    id: '#ORD-1042',
-    customer: 'Tendai M.',
-    items: 'iPhone 15 Pro x1, Case x1',
-    total: '$1,299',
-    status: 'active',
-    date: 'Today, 11:42 AM',
-  },
-  {
-    id: '#ORD-1041',
-    customer: 'Chiedza K.',
-    items: 'Samsung TV 55"',
-    total: '$899',
-    status: 'active',
-    date: 'Today, 10:15 AM',
-  },
-  {
-    id: '#ORD-1040',
-    customer: 'Farai N.',
-    items: 'AirPods Pro x2',
-    total: '$498',
-    status: 'active',
-    date: 'Today, 9:30 AM',
-  },
-  {
-    id: '#ORD-1039',
-    customer: 'Grace N.',
-    items: 'Blender Pro x1',
-    total: '$65',
-    status: 'active',
-    date: 'Today, 8:45 AM',
-  },
-  {
-    id: '#ORD-1038',
-    customer: 'James K.',
-    items: 'Samsung Galaxy S24 x1',
-    total: '$799',
-    status: 'completed',
-    date: 'Yesterday, 4:30 PM',
-  },
-  {
-    id: '#ORD-1037',
-    customer: 'Rudo M.',
-    items: 'T-Shirt x3, Jeans x2',
-    total: '$105',
-    status: 'completed',
-    date: 'Yesterday, 2:15 PM',
-  },
-  {
-    id: '#ORD-1036',
-    customer: 'Linda T.',
-    items: 'Rice 5kg x2, Cooking Oil x1',
-    total: '$32',
-    status: 'cancelled',
-    date: 'Jul 27, 6:00 PM',
-  },
-];
+const ACTIVE_STATUSES: string[] = ['pending', 'processing', 'in_transit', 'out_for_delivery'];
+
+const SHOP_ACTION: Record<string, { label: string; next: string; color: string }> = {
+  pending: { label: 'Accept Order', next: 'processing', color: SemanticColors.shop },
+  processing: { label: 'Mark Ready', next: 'in_transit', color: Colors.info },
+  in_transit: { label: 'Dispatch', next: 'out_for_delivery', color: Colors.info },
+  out_for_delivery: { label: 'Complete', next: 'completed', color: Colors.success },
+};
+
+const STATUS_LABEL: Record<string, string> = {
+  pending: 'New',
+  processing: 'Processing',
+  in_transit: 'Ready',
+  out_for_delivery: 'Out for Delivery',
+  completed: 'Completed',
+  canceled: 'Cancelled',
+  disputed: 'Disputed',
+};
+
+function isInTab(order: OrderHistoryEntry, tab: string): boolean {
+  if (tab === 'Active') return ACTIVE_STATUSES.includes(order.status);
+  if (tab === 'Completed') return order.status === 'completed';
+  return order.status === 'canceled' || order.status === 'disputed';
+}
+
+function statusStyle(status: string): { bg: string; text: string; label: string } {
+  if (ACTIVE_STATUSES.includes(status)) {
+    return {
+      bg: Colors.infoLight,
+      text: Colors.info,
+      label: STATUS_LABEL[status] ?? status,
+    };
+  }
+  if (status === 'completed') {
+    return { bg: Colors.successLight, text: Colors.success, label: 'Completed' };
+  }
+  return { bg: Colors.errorLight, text: Colors.error, label: STATUS_LABEL[status] ?? status };
+}
+
+function formatRelative(iso: string): string {
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return '';
+  const diffMs = Date.now() - then;
+  const mins = Math.max(0, Math.round(diffMs / 60000));
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} hr ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
 
 export default function ShopOrdersScreen() {
   const router = useRouter();
   const safeBack = useSafeBack();
+  const { orderHistory, updateOrderStatus, releaseOrderEscrow } = useApp();
   const [activeTab, setActiveTab] = useState('Active');
   const [loading, setLoading] = useState(true);
 
@@ -82,6 +76,10 @@ export default function ShopOrdersScreen() {
     const timer = setTimeout(() => setLoading(false), 600);
     return () => clearTimeout(timer);
   }, []);
+
+  const shopOrders = orderHistory
+    .filter((o) => o.mode === 'shop')
+    .sort((a, b) => new Date(b.placedAt).getTime() - new Date(a.placedAt).getTime());
 
   if (loading) {
     return (
@@ -117,11 +115,7 @@ export default function ShopOrdersScreen() {
     );
   }
 
-  const filtered = MOCK_ORDERS.filter((o) => {
-    if (activeTab === 'Active') return o.status === 'active';
-    if (activeTab === 'Completed') return o.status === 'completed';
-    return o.status === 'cancelled';
-  });
+  const filtered = shopOrders.filter((o) => isInTab(o, activeTab));
 
   return (
     <SafeAreaView style={s.container} edges={['top']}>
@@ -134,61 +128,65 @@ export default function ShopOrdersScreen() {
       </View>
 
       <View style={s.tabRow}>
-        {ORDER_TABS.map((tab) => (
-          <TouchableOpacity
-            key={tab}
-            style={[s.tab, activeTab === tab && s.tabActive]}
-            onPress={() => setActiveTab(tab)}
-            activeOpacity={0.7}
-          >
-            <Text style={[s.tabText, activeTab === tab && s.tabTextActive]}>{tab}</Text>
-          </TouchableOpacity>
-        ))}
+        {ORDER_TABS.map((tab) => {
+          const count = shopOrders.filter((o) => isInTab(o, tab)).length;
+          return (
+            <TouchableOpacity
+              key={tab}
+              style={[s.tab, activeTab === tab && s.tabActive]}
+              onPress={() => setActiveTab(tab)}
+              activeOpacity={0.7}
+            >
+              <Text style={[s.tabText, activeTab === tab && s.tabTextActive]}>
+                {tab} ({count})
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
       </View>
 
       <ScrollView contentContainerStyle={s.scrollContent} showsVerticalScrollIndicator={false}>
-        {filtered.map((order) => (
-          <View key={order.id} style={s.orderCard}>
-            <View style={s.orderHeader}>
-              <Text style={s.orderId}>{order.id}</Text>
-              <View
-                style={[
-                  s.statusBadge,
-                  {
-                    backgroundColor:
-                      order.status === 'active'
-                        ? Colors.infoLight
-                        : order.status === 'completed'
-                          ? Colors.successLight
-                          : Colors.errorLight,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    s.statusText,
-                    {
-                      color:
-                        order.status === 'active'
-                          ? Colors.info
-                          : order.status === 'completed'
-                            ? Colors.success
-                            : Colors.error,
-                    },
-                  ]}
-                >
-                  {order.status.charAt(0).toUpperCase() + order.status.slice(1)}
-                </Text>
-              </View>
-            </View>
-            <Text style={s.orderCustomer}>{order.customer}</Text>
-            <Text style={s.orderItems}>{order.items}</Text>
-            <View style={s.orderFooter}>
-              <Text style={s.orderTotal}>{order.total}</Text>
-              <Text style={s.orderDate}>{order.date}</Text>
-            </View>
+        {filtered.length === 0 ? (
+          <View style={s.emptyState}>
+            <Icon name="bag-handle-outline" size={48} color={Colors.textMuted} />
+            <Text style={s.emptyTitle}>No {activeTab.toLowerCase()} orders</Text>
+            <Text style={s.emptyText}>Orders placed through the shop will appear here.</Text>
           </View>
-        ))}
+        ) : (
+          filtered.map((order) => {
+            const cfg = statusStyle(order.status);
+            const isActive = isInTab(order, 'Active');
+            const action = SHOP_ACTION[order.status];
+            return (
+              <View key={order.id} style={s.orderCard}>
+                <View style={s.orderHeader}>
+                  <Text style={s.orderId}>{order.id}</Text>
+                  <View style={[s.statusBadge, { backgroundColor: cfg.bg }]}>
+                    <Text style={[s.statusText, { color: cfg.text }]}>{cfg.label}</Text>
+                  </View>
+                </View>
+                <Text style={s.orderCustomer}>{order.title}</Text>
+                <Text style={s.orderItems}>{order.provider}</Text>
+                <View style={s.orderFooter}>
+                  <Text style={s.orderTotal}>{order.amount}</Text>
+                  <Text style={s.orderDate}>{formatRelative(order.placedAt)}</Text>
+                </View>
+                {isActive && action && (
+                  <TouchableOpacity
+                    style={[s.actionButton, { backgroundColor: action.color }]}
+                    onPress={() => {
+                      updateOrderStatus(order.id, action.next as OrderLifecycleStatus);
+                      if (action.next === 'in_transit') releaseOrderEscrow(order.id);
+                    }}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={s.actionText}>{action.label}</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            );
+          })
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -264,7 +262,23 @@ const s = StyleSheet.create({
     paddingTop: Spacing.s,
     borderTopWidth: 1,
     borderTopColor: Colors.borderLight,
+    marginBottom: Spacing.s,
   },
   orderTotal: { ...Typography.headline, color: Colors.textPrimary },
   orderDate: { ...Typography.caption2, color: Colors.textTertiary },
+  actionButton: {
+    borderRadius: BorderRadius.s,
+    paddingVertical: Spacing.s,
+    alignItems: 'center',
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  actionText: { ...Typography.caption1, fontWeight: '700', color: Colors.white },
+  emptyState: {
+    alignItems: 'center',
+    paddingVertical: Spacing.xxl,
+    gap: Spacing.s,
+  },
+  emptyTitle: { ...Typography.headline, color: Colors.textPrimary },
+  emptyText: { ...Typography.subhead, color: Colors.textTertiary, textAlign: 'center' },
 });

@@ -18,8 +18,23 @@ import { SkeletonLoader, SkeletonCard } from '../../src/components/SkeletonLoade
 import { mockKitchenOrders, mockDispatchLog } from '../../src/data/mockData';
 import { KitchenOrder, DispatchEntry } from '../../src/types';
 import { haptics } from '../../src/utils/haptics';
+import { useApp } from '../../src/store/AppContext';
+import { formatEventTs } from '../../src/services/eatEvents';
+import type { EatOrderEvent } from '../../src/services/eatEvents';
 
 type FilterTab = 'all' | 'active' | 'completed' | 'cancelled';
+
+const EAT_EVENT_LABEL: Record<string, string> = {
+  'eat.order_placed': 'Order placed',
+  'eat.order_confirmed': 'Order confirmed',
+  'eat.prep_started': 'Prep started',
+  'eat.order_ready': 'Order ready',
+  'eat.driver_assigned': 'Driver assigned',
+  'eat.driver_picked_up': 'Driver picked up',
+  'eat.order_delivered': 'Order delivered',
+  'eat.cold_food_dispute': 'Cold-food dispute',
+  'eat.dietary_acknowledged': 'Dietary acknowledged',
+};
 
 const STATUS_STYLES: Record<string, { bg: string; text: string; label: string; icon: string }> = {
   new: { bg: Colors.infoMuted, text: Colors.info, label: 'New', icon: 'alert-circle' },
@@ -58,6 +73,16 @@ const STATUS_STYLES: Record<string, { bg: string; text: string; label: string; i
 export default function AdminOrdersScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { eatEventLog, orderEscrows } = useApp();
+  const recentEvents: EatOrderEvent[] = eatEventLog.slice(0, 8);
+  const escrowEntries = Object.values(orderEscrows);
+  const escrowCounts = {
+    held: escrowEntries.filter((e) => e.status === 'held').length,
+    released: escrowEntries.filter((e) => e.status === 'released').length,
+    refunded: escrowEntries.filter(
+      (e) => e.status === 'refunded' || e.status === 'partial_released'
+    ).length,
+  };
   const [activeTab, setActiveTab] = useState<FilterTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -251,6 +276,51 @@ export default function AdminOrdersScreen() {
           />
         }
       >
+        {recentEvents.length > 0 && (
+          <View style={styles.feedSection}>
+            <View style={styles.feedHeader}>
+              <View style={styles.feedLiveDot} />
+              <Text style={styles.feedTitle}>Real-time Eat Events</Text>
+              {escrowCounts.held + escrowCounts.released + escrowCounts.refunded > 0 && (
+                <View style={styles.escrowChip}>
+                  <Icon name="shield-checkmark-outline" size={13} color={Colors.primary} />
+                  <Text style={styles.escrowChipText}>
+                    {escrowCounts.held} held · {escrowCounts.released} released ·{' '}
+                    {escrowCounts.refunded} refunded
+                  </Text>
+                </View>
+              )}
+            </View>
+            {recentEvents.map((ev) => (
+              <View key={ev.id} style={styles.feedRow}>
+                <View style={[styles.feedIcon, { backgroundColor: SemanticColors.eatLight }]}>
+                  <Icon
+                    name={
+                      ev.type === 'eat.cold_food_dispute'
+                        ? ('alert-circle' as any)
+                        : ('radio' as any)
+                    }
+                    size={14}
+                    color={SemanticColors.eat}
+                  />
+                </View>
+                <View style={styles.feedContent}>
+                  <Text style={styles.feedLabel}>{EAT_EVENT_LABEL[ev.type] ?? ev.type}</Text>
+                  <Text style={styles.feedMeta}>
+                    #{ev.orderId}
+                    {ev.payload?.refundUsd != null
+                      ? ` · $${Number(ev.payload.refundUsd).toFixed(2)} auto-refunded`
+                      : ''}
+                    {ev.payload?.dietaryViolation ? ' · full refund' : ''}
+                    {ev.payload?.confirmed ? ' · confirmed' : ''}
+                  </Text>
+                </View>
+                <Text style={styles.feedTime}>{formatEventTs(ev.ts)}</Text>
+              </View>
+            ))}
+          </View>
+        )}
+
         {filteredOrders.length === 0 ? (
           <View style={styles.emptyState}>
             <Icon name="receipt-outline" size={48} color={Colors.textTertiary} />
@@ -478,6 +548,50 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.s,
   },
   instructionsText: { ...Typography.bodySmall, color: Colors.textSecondary, flex: 1 },
+
+  feedSection: {
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.m,
+    padding: Spacing.m,
+    marginBottom: Spacing.m,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  feedHeader: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s },
+  feedLiveDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: Colors.success,
+  },
+  feedTitle: { ...Typography.bodySmall, fontWeight: '700', color: Colors.textPrimary, flex: 1 },
+  escrowChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: Colors.surfaceSecondary,
+    paddingHorizontal: Spacing.s,
+    paddingVertical: 4,
+    borderRadius: BorderRadius.xl,
+  },
+  escrowChipText: { ...Typography.caption, color: Colors.textSecondary, fontWeight: '600' },
+  feedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.s,
+    marginTop: Spacing.m,
+  },
+  feedIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  feedContent: { flex: 1 },
+  feedLabel: { ...Typography.bodySmall, fontWeight: '600', color: Colors.textPrimary },
+  feedMeta: { ...Typography.caption, color: Colors.textTertiary, marginTop: 1 },
+  feedTime: { ...Typography.caption, color: Colors.textTertiary },
 
   emptyState: { alignItems: 'center', paddingVertical: 64 },
   emptyTitle: { ...Typography.h3, color: Colors.textSecondary, marginTop: Spacing.m },

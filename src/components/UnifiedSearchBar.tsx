@@ -33,6 +33,7 @@ import {
   type SearchModeFilter,
   type ZeroClickAction,
 } from '../data/searchData';
+import { USE_NATIVE_DRIVER } from '../utils/animations';
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
 const COLLAPSED_H = 48;
@@ -224,8 +225,16 @@ export function UnifiedSearchBar({ placeholder, context }: Props) {
   useEffect(() => {
     const pulse = RNAnimated.loop(
       RNAnimated.sequence([
-        RNAnimated.timing(pulseAnim, { toValue: 0.5, duration: 1000, useNativeDriver: true }),
-        RNAnimated.timing(pulseAnim, { toValue: 1, duration: 1000, useNativeDriver: true }),
+        RNAnimated.timing(pulseAnim, {
+          toValue: 0.5,
+          duration: 1000,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+        RNAnimated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 1000,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
       ])
     );
     if (!expanded) pulse.start();
@@ -236,8 +245,16 @@ export function UnifiedSearchBar({ placeholder, context }: Props) {
     if (!isSearching) return;
     const loop = RNAnimated.loop(
       RNAnimated.sequence([
-        RNAnimated.timing(shimmerAnim, { toValue: 1, duration: 600, useNativeDriver: true }),
-        RNAnimated.timing(shimmerAnim, { toValue: 0.3, duration: 600, useNativeDriver: true }),
+        RNAnimated.timing(shimmerAnim, {
+          toValue: 1,
+          duration: 600,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+        RNAnimated.timing(shimmerAnim, {
+          toValue: 0.3,
+          duration: 600,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
       ])
     );
     loop.start();

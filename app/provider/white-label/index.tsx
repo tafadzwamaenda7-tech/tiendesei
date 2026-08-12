@@ -9,23 +9,17 @@ import {
   StyleSheet,
   SafeAreaView,
 } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter } from 'expo-router';
 import { useSafeBack } from '../../../src/utils/navigation';
 import { Colors, SemanticColors } from '../../../src/theme/colors';
 import { Typography } from '../../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../../src/theme/spacing';
 import { Icon } from '../../../src/components/Icon';
+import { useApp } from '../../../src/store/AppContext';
 import {
-  createWhiteLabelConfig,
   updateBranding,
-  toggleFeature,
   setEnabledModules,
   validateConfig,
-  isModuleEnabled,
-  WhiteLabelConfig,
   WhiteLabelModule,
-  FeatureFlag,
   BrandConfig,
 } from '../../../src/services/whiteLabel';
 
@@ -42,30 +36,22 @@ const MODULES: { key: WhiteLabelModule; label: string }[] = [
 const TABS = ['Branding', 'Features', 'Payments', 'Localization', 'API'] as const;
 
 export default function WhiteLabelScreen() {
-  const router = useRouter();
   const safeBack = useSafeBack();
+  const { whiteLabelConfig, setWhiteLabelConfig } = useApp();
   const [activeTab, setActiveTab] = useState<(typeof TABS)[number]>('Branding');
 
-  const [config, setConfig] = useState<WhiteLabelConfig>(() =>
-    createWhiteLabelConfig('partner_tnd_001', 'Tiendesei ZW')
-  );
-
-  const validation = useMemo(() => validateConfig(config), [config]);
+  const validation = useMemo(() => validateConfig(whiteLabelConfig), [whiteLabelConfig]);
 
   const handleBrandUpdate = (brand: Partial<BrandConfig>) => {
-    setConfig((prev) => updateBranding(prev, brand));
-  };
-
-  const handleFeatureToggle = (feature: string, flag: FeatureFlag) => {
-    setConfig((prev) => toggleFeature(prev, feature, flag));
+    setWhiteLabelConfig((prev) => updateBranding(prev, brand));
   };
 
   const handleModuleToggle = (module: WhiteLabelModule) => {
-    const enabled = config.features.enabledModules;
+    const enabled = whiteLabelConfig.features.enabledModules;
     const updated = enabled.includes(module)
       ? enabled.filter((m) => m !== module)
       : [...enabled, module];
-    setConfig((prev) => setEnabledModules(prev, updated as WhiteLabelModule[]));
+    setWhiteLabelConfig((prev) => setEnabledModules(prev, updated as WhiteLabelModule[]));
   };
 
   const renderTabContent = () => {
@@ -77,42 +63,42 @@ export default function WhiteLabelScreen() {
               <Text style={s.fieldLabel}>App Name</Text>
               <TextInput
                 style={s.input}
-                value={config.brand.appName}
+                value={whiteLabelConfig.brand.appName}
                 onChangeText={(v) => handleBrandUpdate({ appName: v })}
                 placeholderTextColor={Colors.textTertiary}
               />
               <Text style={s.fieldLabel}>Tagline</Text>
               <TextInput
                 style={s.input}
-                value={config.brand.tagline}
+                value={whiteLabelConfig.brand.tagline}
                 onChangeText={(v) => handleBrandUpdate({ tagline: v })}
                 placeholderTextColor={Colors.textTertiary}
               />
               <Text style={s.fieldLabel}>Primary Color</Text>
               <TextInput
                 style={s.input}
-                value={config.brand.primaryColor}
+                value={whiteLabelConfig.brand.primaryColor}
                 onChangeText={(v) => handleBrandUpdate({ primaryColor: v })}
                 placeholderTextColor={Colors.textTertiary}
               />
               <Text style={s.fieldLabel}>Secondary Color</Text>
               <TextInput
                 style={s.input}
-                value={config.brand.secondaryColor}
+                value={whiteLabelConfig.brand.secondaryColor}
                 onChangeText={(v) => handleBrandUpdate({ secondaryColor: v })}
                 placeholderTextColor={Colors.textTertiary}
               />
               <Text style={s.fieldLabel}>Accent Color</Text>
               <TextInput
                 style={s.input}
-                value={config.brand.accentColor}
+                value={whiteLabelConfig.brand.accentColor}
                 onChangeText={(v) => handleBrandUpdate({ accentColor: v })}
                 placeholderTextColor={Colors.textTertiary}
               />
               <Text style={s.fieldLabel}>Support Email</Text>
               <TextInput
                 style={s.input}
-                value={config.brand.supportEmail}
+                value={whiteLabelConfig.brand.supportEmail}
                 onChangeText={(v) => handleBrandUpdate({ supportEmail: v })}
                 placeholderTextColor={Colors.textTertiary}
                 keyboardType="email-address"
@@ -120,7 +106,7 @@ export default function WhiteLabelScreen() {
               <Text style={s.fieldLabel}>Support Phone</Text>
               <TextInput
                 style={s.input}
-                value={config.brand.supportPhone}
+                value={whiteLabelConfig.brand.supportPhone}
                 onChangeText={(v) => handleBrandUpdate({ supportPhone: v })}
                 placeholderTextColor={Colors.textTertiary}
                 keyboardType="phone-pad"
@@ -128,7 +114,7 @@ export default function WhiteLabelScreen() {
               <Text style={s.fieldLabel}>Website</Text>
               <TextInput
                 style={s.input}
-                value={config.brand.website}
+                value={whiteLabelConfig.brand.website}
                 onChangeText={(v) => handleBrandUpdate({ website: v })}
                 placeholderTextColor={Colors.textTertiary}
                 keyboardType="url"
@@ -147,14 +133,16 @@ export default function WhiteLabelScreen() {
                     key={mod.key}
                     style={[
                       s.modulePill,
-                      config.features.enabledModules.includes(mod.key) && s.modulePillActive,
+                      whiteLabelConfig.features.enabledModules.includes(mod.key) &&
+                        s.modulePillActive,
                     ]}
                     onPress={() => handleModuleToggle(mod.key)}
                   >
                     <Text
                       style={[
                         s.moduleText,
-                        config.features.enabledModules.includes(mod.key) && s.moduleTextActive,
+                        whiteLabelConfig.features.enabledModules.includes(mod.key) &&
+                          s.moduleTextActive,
                       ]}
                     >
                       {mod.label}
@@ -167,9 +155,9 @@ export default function WhiteLabelScreen() {
               <Text style={s.fieldLabel}>Feature Toggles</Text>
               <FeatureToggleRow
                 label="Show Community Marketplace"
-                value={config.features.showCommunityMarketplace}
+                value={whiteLabelConfig.features.showCommunityMarketplace}
                 onValueChange={(v) =>
-                  setConfig((prev) => ({
+                  setWhiteLabelConfig((prev) => ({
                     ...prev,
                     features: { ...prev.features, showCommunityMarketplace: v },
                   }))
@@ -177,9 +165,9 @@ export default function WhiteLabelScreen() {
               />
               <FeatureToggleRow
                 label="Show Float Micro-Credit"
-                value={config.features.showFloatMicroCredit}
+                value={whiteLabelConfig.features.showFloatMicroCredit}
                 onValueChange={(v) =>
-                  setConfig((prev) => ({
+                  setWhiteLabelConfig((prev) => ({
                     ...prev,
                     features: { ...prev.features, showFloatMicroCredit: v },
                   }))
@@ -187,9 +175,9 @@ export default function WhiteLabelScreen() {
               />
               <FeatureToggleRow
                 label="Show Diaspora Services"
-                value={config.features.showDiasporaServices}
+                value={whiteLabelConfig.features.showDiasporaServices}
                 onValueChange={(v) =>
-                  setConfig((prev) => ({
+                  setWhiteLabelConfig((prev) => ({
                     ...prev,
                     features: { ...prev.features, showDiasporaServices: v },
                   }))
@@ -197,9 +185,9 @@ export default function WhiteLabelScreen() {
               />
               <FeatureToggleRow
                 label="Show Orchestration"
-                value={config.features.showOrchestration}
+                value={whiteLabelConfig.features.showOrchestration}
                 onValueChange={(v) =>
-                  setConfig((prev) => ({
+                  setWhiteLabelConfig((prev) => ({
                     ...prev,
                     features: { ...prev.features, showOrchestration: v },
                   }))
@@ -207,9 +195,9 @@ export default function WhiteLabelScreen() {
               />
               <FeatureToggleRow
                 label="Surge Pricing"
-                value={config.features.surgePricingEnabled}
+                value={whiteLabelConfig.features.surgePricingEnabled}
                 onValueChange={(v) =>
-                  setConfig((prev) => ({
+                  setWhiteLabelConfig((prev) => ({
                     ...prev,
                     features: { ...prev.features, surgePricingEnabled: v },
                   }))
@@ -217,9 +205,9 @@ export default function WhiteLabelScreen() {
               />
               <FeatureToggleRow
                 label="Escrow"
-                value={config.features.escrowEnabled}
+                value={whiteLabelConfig.features.escrowEnabled}
                 onValueChange={(v) =>
-                  setConfig((prev) => ({
+                  setWhiteLabelConfig((prev) => ({
                     ...prev,
                     features: { ...prev.features, escrowEnabled: v },
                   }))
@@ -227,9 +215,9 @@ export default function WhiteLabelScreen() {
               />
               <FeatureToggleRow
                 label="Loyalty Program"
-                value={config.features.loyaltyEnabled}
+                value={whiteLabelConfig.features.loyaltyEnabled}
                 onValueChange={(v) =>
-                  setConfig((prev) => ({
+                  setWhiteLabelConfig((prev) => ({
                     ...prev,
                     features: { ...prev.features, loyaltyEnabled: v },
                   }))
@@ -237,9 +225,9 @@ export default function WhiteLabelScreen() {
               />
               <FeatureToggleRow
                 label="Require KYC"
-                value={config.features.requireKYCForTransactions}
+                value={whiteLabelConfig.features.requireKYCForTransactions}
                 onValueChange={(v) =>
-                  setConfig((prev) => ({
+                  setWhiteLabelConfig((prev) => ({
                     ...prev,
                     features: { ...prev.features, requireKYCForTransactions: v },
                   }))
@@ -247,9 +235,9 @@ export default function WhiteLabelScreen() {
               />
               <FeatureToggleRow
                 label="Allow Guest Checkout"
-                value={config.features.allowGuestCheckout}
+                value={whiteLabelConfig.features.allowGuestCheckout}
                 onValueChange={(v) =>
-                  setConfig((prev) => ({
+                  setWhiteLabelConfig((prev) => ({
                     ...prev,
                     features: { ...prev.features, allowGuestCheckout: v },
                   }))
@@ -262,9 +250,9 @@ export default function WhiteLabelScreen() {
               <Text style={s.fieldLabelSmall}>Max Riders Per Vehicle</Text>
               <TextInput
                 style={s.input}
-                value={String(config.features.maxRidersPerVehicle)}
+                value={String(whiteLabelConfig.features.maxRidersPerVehicle)}
                 onChangeText={(v) =>
-                  setConfig((prev) => ({
+                  setWhiteLabelConfig((prev) => ({
                     ...prev,
                     features: { ...prev.features, maxRidersPerVehicle: parseInt(v) || 4 },
                   }))
@@ -275,9 +263,9 @@ export default function WhiteLabelScreen() {
               <Text style={s.fieldLabelSmall}>Max Order Items</Text>
               <TextInput
                 style={s.input}
-                value={String(config.features.maxOrderItems)}
+                value={String(whiteLabelConfig.features.maxOrderItems)}
                 onChangeText={(v) =>
-                  setConfig((prev) => ({
+                  setWhiteLabelConfig((prev) => ({
                     ...prev,
                     features: { ...prev.features, maxOrderItems: parseInt(v) || 50 },
                   }))
@@ -295,9 +283,9 @@ export default function WhiteLabelScreen() {
               <Text style={s.fieldLabel}>Platform Fee (%)</Text>
               <TextInput
                 style={s.input}
-                value={String(config.payments.platformFeePercent * 100)}
+                value={String(whiteLabelConfig.payments.platformFeePercent * 100)}
                 onChangeText={(v) =>
-                  setConfig((prev) => ({
+                  setWhiteLabelConfig((prev) => ({
                     ...prev,
                     payments: { ...prev.payments, platformFeePercent: (parseFloat(v) || 0) / 100 },
                   }))
@@ -308,9 +296,9 @@ export default function WhiteLabelScreen() {
               <Text style={s.fieldLabel}>Minimum Payout ($)</Text>
               <TextInput
                 style={s.input}
-                value={String(config.payments.minimumPayout)}
+                value={String(whiteLabelConfig.payments.minimumPayout)}
                 onChangeText={(v) =>
-                  setConfig((prev) => ({
+                  setWhiteLabelConfig((prev) => ({
                     ...prev,
                     payments: { ...prev.payments, minimumPayout: parseFloat(v) || 10 },
                   }))
@@ -321,9 +309,9 @@ export default function WhiteLabelScreen() {
               <Text style={s.fieldLabel}>Max Transaction ($)</Text>
               <TextInput
                 style={s.input}
-                value={String(config.payments.maxTransactionLimit)}
+                value={String(whiteLabelConfig.payments.maxTransactionLimit)}
                 onChangeText={(v) =>
-                  setConfig((prev) => ({
+                  setWhiteLabelConfig((prev) => ({
                     ...prev,
                     payments: { ...prev.payments, maxTransactionLimit: parseFloat(v) || 10000 },
                   }))
@@ -338,10 +326,10 @@ export default function WhiteLabelScreen() {
                     key={freq}
                     style={[
                       s.payoutPill,
-                      config.payments.payoutFrequency === freq && s.payoutPillActive,
+                      whiteLabelConfig.payments.payoutFrequency === freq && s.payoutPillActive,
                     ]}
                     onPress={() =>
-                      setConfig((prev) => ({
+                      setWhiteLabelConfig((prev) => ({
                         ...prev,
                         payments: { ...prev.payments, payoutFrequency: freq },
                       }))
@@ -350,7 +338,7 @@ export default function WhiteLabelScreen() {
                     <Text
                       style={[
                         s.payoutText,
-                        config.payments.payoutFrequency === freq && s.payoutTextActive,
+                        whiteLabelConfig.payments.payoutFrequency === freq && s.payoutTextActive,
                       ]}
                     >
                       {freq}
@@ -360,23 +348,32 @@ export default function WhiteLabelScreen() {
               </View>
               <FeatureToggleRow
                 label="Allow ZiG"
-                value={config.payments.allowZiG}
+                value={whiteLabelConfig.payments.allowZiG}
                 onValueChange={(v) =>
-                  setConfig((prev) => ({ ...prev, payments: { ...prev.payments, allowZiG: v } }))
+                  setWhiteLabelConfig((prev) => ({
+                    ...prev,
+                    payments: { ...prev.payments, allowZiG: v },
+                  }))
                 }
               />
               <FeatureToggleRow
                 label="Allow GBP"
-                value={config.payments.allowGBP}
+                value={whiteLabelConfig.payments.allowGBP}
                 onValueChange={(v) =>
-                  setConfig((prev) => ({ ...prev, payments: { ...prev.payments, allowGBP: v } }))
+                  setWhiteLabelConfig((prev) => ({
+                    ...prev,
+                    payments: { ...prev.payments, allowGBP: v },
+                  }))
                 }
               />
               <FeatureToggleRow
                 label="Allow Crypto"
-                value={config.payments.allowCrypto}
+                value={whiteLabelConfig.payments.allowCrypto}
                 onValueChange={(v) =>
-                  setConfig((prev) => ({ ...prev, payments: { ...prev.payments, allowCrypto: v } }))
+                  setWhiteLabelConfig((prev) => ({
+                    ...prev,
+                    payments: { ...prev.payments, allowCrypto: v },
+                  }))
                 }
                 last
               />
@@ -390,9 +387,9 @@ export default function WhiteLabelScreen() {
               <Text style={s.fieldLabel}>Default Language</Text>
               <TextInput
                 style={s.input}
-                value={config.localization.defaultLanguage}
+                value={whiteLabelConfig.localization.defaultLanguage}
                 onChangeText={(v) =>
-                  setConfig((prev) => ({
+                  setWhiteLabelConfig((prev) => ({
                     ...prev,
                     localization: { ...prev.localization, defaultLanguage: v },
                   }))
@@ -402,9 +399,9 @@ export default function WhiteLabelScreen() {
               <Text style={s.fieldLabel}>Supported Languages (comma separated)</Text>
               <TextInput
                 style={s.input}
-                value={config.localization.supportedLanguages.join(', ')}
+                value={whiteLabelConfig.localization.supportedLanguages.join(', ')}
                 onChangeText={(v) =>
-                  setConfig((prev) => ({
+                  setWhiteLabelConfig((prev) => ({
                     ...prev,
                     localization: {
                       ...prev.localization,
@@ -417,9 +414,9 @@ export default function WhiteLabelScreen() {
               <Text style={s.fieldLabel}>Default Currency</Text>
               <TextInput
                 style={s.input}
-                value={config.localization.defaultCurrency}
+                value={whiteLabelConfig.localization.defaultCurrency}
                 onChangeText={(v) =>
-                  setConfig((prev) => ({
+                  setWhiteLabelConfig((prev) => ({
                     ...prev,
                     localization: { ...prev.localization, defaultCurrency: v },
                   }))
@@ -429,9 +426,9 @@ export default function WhiteLabelScreen() {
               <Text style={s.fieldLabel}>Supported Currencies (comma separated)</Text>
               <TextInput
                 style={s.input}
-                value={config.localization.supportedCurrencies.join(', ')}
+                value={whiteLabelConfig.localization.supportedCurrencies.join(', ')}
                 onChangeText={(v) =>
-                  setConfig((prev) => ({
+                  setWhiteLabelConfig((prev) => ({
                     ...prev,
                     localization: {
                       ...prev.localization,
@@ -444,9 +441,9 @@ export default function WhiteLabelScreen() {
               <Text style={s.fieldLabel}>Timezone</Text>
               <TextInput
                 style={s.input}
-                value={config.localization.timezone}
+                value={whiteLabelConfig.localization.timezone}
                 onChangeText={(v) =>
-                  setConfig((prev) => ({
+                  setWhiteLabelConfig((prev) => ({
                     ...prev,
                     localization: { ...prev.localization, timezone: v },
                   }))
@@ -456,9 +453,9 @@ export default function WhiteLabelScreen() {
               <Text style={s.fieldLabel}>Date Format</Text>
               <TextInput
                 style={s.input}
-                value={config.localization.dateFormat}
+                value={whiteLabelConfig.localization.dateFormat}
                 onChangeText={(v) =>
-                  setConfig((prev) => ({
+                  setWhiteLabelConfig((prev) => ({
                     ...prev,
                     localization: { ...prev.localization, dateFormat: v },
                   }))
@@ -475,9 +472,9 @@ export default function WhiteLabelScreen() {
               <Text style={s.fieldLabel}>Base URL</Text>
               <TextInput
                 style={s.input}
-                value={config.api.baseUrl}
+                value={whiteLabelConfig.api.baseUrl}
                 onChangeText={(v) =>
-                  setConfig((prev) => ({ ...prev, api: { ...prev.api, baseUrl: v } }))
+                  setWhiteLabelConfig((prev) => ({ ...prev, api: { ...prev.api, baseUrl: v } }))
                 }
                 placeholderTextColor={Colors.textTertiary}
                 keyboardType="url"
@@ -485,18 +482,18 @@ export default function WhiteLabelScreen() {
               <Text style={s.fieldLabel}>API Version</Text>
               <TextInput
                 style={s.input}
-                value={config.api.apiVersion}
+                value={whiteLabelConfig.api.apiVersion}
                 onChangeText={(v) =>
-                  setConfig((prev) => ({ ...prev, api: { ...prev.api, apiVersion: v } }))
+                  setWhiteLabelConfig((prev) => ({ ...prev, api: { ...prev.api, apiVersion: v } }))
                 }
                 placeholderTextColor={Colors.textTertiary}
               />
               <Text style={s.fieldLabel}>Webhook URL</Text>
               <TextInput
                 style={s.input}
-                value={config.api.webhookUrl}
+                value={whiteLabelConfig.api.webhookUrl}
                 onChangeText={(v) =>
-                  setConfig((prev) => ({ ...prev, api: { ...prev.api, webhookUrl: v } }))
+                  setWhiteLabelConfig((prev) => ({ ...prev, api: { ...prev.api, webhookUrl: v } }))
                 }
                 placeholderTextColor={Colors.textTertiary}
                 keyboardType="url"
@@ -504,9 +501,9 @@ export default function WhiteLabelScreen() {
               <Text style={s.fieldLabel}>Rate Limit (per minute)</Text>
               <TextInput
                 style={s.input}
-                value={String(config.api.rateLimitPerMinute)}
+                value={String(whiteLabelConfig.api.rateLimitPerMinute)}
                 onChangeText={(v) =>
-                  setConfig((prev) => ({
+                  setWhiteLabelConfig((prev) => ({
                     ...prev,
                     api: { ...prev.api, rateLimitPerMinute: parseInt(v) || 60 },
                   }))
@@ -516,9 +513,12 @@ export default function WhiteLabelScreen() {
               />
               <FeatureToggleRow
                 label="Enable Sandbox"
-                value={config.api.enableSandbox}
+                value={whiteLabelConfig.api.enableSandbox}
                 onValueChange={(v) =>
-                  setConfig((prev) => ({ ...prev, api: { ...prev.api, enableSandbox: v } }))
+                  setWhiteLabelConfig((prev) => ({
+                    ...prev,
+                    api: { ...prev.api, enableSandbox: v },
+                  }))
                 }
                 last
               />
@@ -537,17 +537,17 @@ export default function WhiteLabelScreen() {
         <View style={s.headerInfo}>
           <Text style={s.headerTitle}>White-Label Config</Text>
           <Text style={s.headerSub}>
-            {config.partnerName} ({config.partnerId})
+            {whiteLabelConfig.partnerName} ({whiteLabelConfig.partnerId})
           </Text>
         </View>
         <View style={s.headerStatus}>
           <View
             style={[
               s.statusDot,
-              { backgroundColor: config.isActive ? Colors.success : Colors.error },
+              { backgroundColor: whiteLabelConfig.isActive ? Colors.success : Colors.error },
             ]}
           />
-          <Text style={s.statusText}>{config.isActive ? 'Active' : 'Inactive'}</Text>
+          <Text style={s.statusText}>{whiteLabelConfig.isActive ? 'Active' : 'Inactive'}</Text>
         </View>
       </View>
 

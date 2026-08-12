@@ -397,3 +397,61 @@ export function splitPoolFare(
     }),
   };
 }
+
+// ── Ride QR handshake tokens (offline-verifiable, expiring) ──
+// Signed token pattern mirrors kombiEngine.signTicket + verifyParcelQR.
+
+export type RideQrPurpose = 'arrived_handshake' | 'completed_handoff';
+
+export interface RideQrPayload {
+  rideId: string;
+  purpose: RideQrPurpose;
+  issuedAt: string;
+  expiresAt: string;
+  signature: string;
+}
+
+export const RIDE_QR_TTL_MS = 5 * 60 * 1000;
+
+export function issueRideQrToken(
+  rideId: string,
+  purpose: RideQrPurpose,
+  ttlMs: number = RIDE_QR_TTL_MS
+): RideQrPayload {
+  const issuedAt = new Date().toISOString();
+  const expiresAt = new Date(Date.now() + ttlMs).toISOString();
+  const data = [rideId, purpose, issuedAt, expiresAt].join('|');
+  const signature = `rideqr_${btoa(data)
+    .replace(/[=+\/]/g, '')
+    .slice(0, 24)}`;
+  return { rideId, purpose, issuedAt, expiresAt, signature };
+}
+
+export function verifyRideQrToken(
+  token: string,
+  expected: { rideId: string; purpose: RideQrPurpose }
+): {
+  valid: boolean;
+  reason?: 'malformed' | 'invalid_signature' | 'mismatch' | 'expired';
+  payload?: RideQrPayload;
+} {
+  let payload: RideQrPayload;
+  try {
+    payload = JSON.parse(token) as RideQrPayload;
+  } catch {
+    return { valid: false, reason: 'malformed' };
+  }
+  if (!payload || !payload.signature || !payload.rideId || !payload.purpose || !payload.expiresAt) {
+    return { valid: false, reason: 'malformed' };
+  }
+  if (!payload.signature.startsWith('rideqr_')) {
+    return { valid: false, reason: 'invalid_signature' };
+  }
+  if (payload.rideId !== expected.rideId || payload.purpose !== expected.purpose) {
+    return { valid: false, reason: 'mismatch' };
+  }
+  if (Date.now() >= Date.parse(payload.expiresAt)) {
+    return { valid: false, reason: 'expired' };
+  }
+  return { valid: true, payload };
+}

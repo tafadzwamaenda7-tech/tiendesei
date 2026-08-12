@@ -10,78 +10,100 @@ import { SkeletonLoader, SkeletonCard } from '../../../src/components/SkeletonLo
 import { Button } from '../../../src/components/Button';
 import { StatusBadge } from '../../../src/components/Badge';
 import Colors, { SemanticColors } from '../../../src/theme/colors';
-import { useApp } from '../../../src/store/AppContext';
+import {
+  useApp,
+  OrderLifecycleStatus,
+  type OrderHistoryEntry,
+} from '../../../src/store/AppContext';
 import { RoleSwitcher } from '../../../src/components/RoleSwitcher';
+import { EatStage, EAT_STAGE_LABEL } from '../../../src/services/eatEvents';
+import { calculatePrepTime, getOrderComplexity } from '../../../src/services/predictivePrep';
 
-const incomingOrders = [
-  {
-    id: '#RES-2081',
-    customer: 'Tatenda P.',
-    items: 'Chicken & Chips x2, Coleslaw x1',
-    total: '$18.50',
-    status: 'New',
-    time: '2 min',
-  },
-  {
-    id: '#RES-2080',
-    customer: 'Nyaradzo M.',
-    items: 'Burger Meal x1, Fries x1',
-    total: '$12.00',
-    status: 'Preparing',
-    time: '8 min',
-  },
-  {
-    id: '#RES-2079',
-    customer: 'Kudzai L.',
-    items: 'Pizza Large x1, Wings x6',
-    total: '$22.00',
-    status: 'Ready',
-    time: '15 min',
-  },
+const ACTIVE_STATUSES: OrderLifecycleStatus[] = [
+  'pending',
+  'processing',
+  'in_transit',
+  'out_for_delivery',
 ];
 
-const menuItems = [
-  { name: 'Chicken & Chips', price: '$8.50', category: 'Mains', available: true },
-  { name: 'Burger Meal', price: '$10.00', category: 'Mains', available: true },
-  { name: 'Pizza Large', price: '$14.00', category: 'Pizza', available: true },
-  { name: 'Milkshake', price: '$4.00', category: 'Drinks', available: false },
-];
+const ACTIVE_EAT_STAGES: EatStage[] = ['placed', 'confirmed', 'preparing', 'ready', 'picked_up'];
 
-const recentOrders = [
-  {
-    id: '#RES-2078',
-    customer: 'Linda T.',
-    total: '$15.50',
-    status: 'Completed',
-    time: 'Today, 12:30 PM',
-  },
-  {
-    id: '#RES-2077',
-    customer: 'Peter M.',
-    total: '$22.00',
-    status: 'Completed',
-    time: 'Today, 11:45 AM',
-  },
-  {
-    id: '#RES-2076',
-    customer: 'Sarah K.',
-    total: '$9.50',
-    status: 'Completed',
-    time: 'Yesterday, 7:20 PM',
-  },
-];
+const ACTION_BY_STAGE: Record<string, { label: string; next: EatStage }> = {
+  placed: { label: 'Accept', next: 'confirmed' },
+  confirmed: { label: 'Start Prep', next: 'preparing' },
+  preparing: { label: 'Mark Ready', next: 'ready' },
+  ready: { label: 'Hand to Rider', next: 'picked_up' },
+  picked_up: { label: 'Complete', next: 'delivered' },
+};
+
+const STATUS_LABEL: Record<OrderLifecycleStatus, string> = {
+  pending: 'New',
+  processing: 'Preparing',
+  in_transit: 'Ready for Pickup',
+  out_for_delivery: 'Out for Delivery',
+  completed: 'Completed',
+  canceled: 'Canceled',
+  disputed: 'Disputed',
+};
+
+const KITCHEN_LOAD = { activeOrders: 5, queueDepth: 2, staffAvailable: 3, avgPrepTime: 15 };
+
+function isActiveEatOrder(order: OrderHistoryEntry): boolean {
+  if (order.mode !== 'eat') return false;
+  if (order.eatStage) return ACTIVE_EAT_STAGES.includes(order.eatStage);
+  return ACTIVE_STATUSES.includes(order.status);
+}
+
+function stageLabel(order: OrderHistoryEntry): string {
+  if (order.mode === 'eat' && order.eatStage) return EAT_STAGE_LABEL[order.eatStage];
+  return STATUS_LABEL[order.status] ?? 'New';
+}
+
+function prepEtaFor(order: OrderHistoryEntry): string {
+  if (order.mode !== 'eat' || !order.eatStage) return '';
+  const itemCount = Math.max(1, order.title.split(', ').length);
+  const complexity = getOrderComplexity(itemCount, false, false);
+  const pred = calculatePrepTime(10, complexity, KITCHEN_LOAD, 0);
+  return `${Math.max(1, Math.round(pred.totalPrepTimeMin))} min`;
+}
+
+function parseAmount(amount: string): number {
+  const n = parseFloat(amount.replace(/[^0-9.]/g, ''));
+  return Number.isFinite(n) ? n : 0;
+}
 
 export default function RestaurantDashboard() {
   const router = useRouter();
   const safeBack = useSafeBack();
-  const { user } = useApp();
-  const [orders, setOrders] = useState(incomingOrders);
+  const {
+    user,
+    orderHistory,
+    menuItems,
+    updateEatStage,
+    markPrepDelayed,
+    flashDeals,
+    toggleFlashDeal,
+  } = useApp();
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const timer = setTimeout(() => setLoading(false), 600);
     return () => clearTimeout(timer);
   }, []);
+
+  const eatOrders = orderHistory.filter((o) => o.mode === 'eat');
+  const activeOrders = eatOrders.filter(isActiveEatOrder);
+  const recentOrders = eatOrders.filter((o) => !isActiveEatOrder(o));
+  const activeFlashDeal = flashDeals.find((d) => d.mode === 'eat');
+  const revenue = recentOrders
+    .filter((o) => o.status === 'completed')
+    .reduce((sum, o) => sum + parseAmount(o.amount), 0);
+  const menuPreview = menuItems.slice(0, 4).map((item) => ({
+    name: item.name,
+    price: `$${item.price.toFixed(2)}`,
+    category: item.category,
+    available: item.available !== false,
+  }));
 
   if (loading) {
     return (
@@ -130,7 +152,7 @@ export default function RestaurantDashboard() {
             </TouchableOpacity>
             <View style={s.headerTextWrap}>
               <Text style={s.greeting}>{getGreeting()}</Text>
-              <Text style={s.providerName}>Chicken Inn</Text>
+              <Text style={s.providerName}>{user.name}</Text>
             </View>
             <RoleSwitcher />
             <TouchableOpacity
@@ -149,14 +171,14 @@ export default function RestaurantDashboard() {
               <View style={[s.statIconCircle, { backgroundColor: Colors.errorLight }]}>
                 <Icon name="restaurant" size={18} color={SemanticColors.eat} />
               </View>
-              <Text style={s.statAmount}>12</Text>
+              <Text style={s.statAmount}>{activeOrders.length}</Text>
               <Text style={s.statLabel}>Active Orders</Text>
             </View>
             <View style={s.statCard}>
               <View style={[s.statIconCircle, { backgroundColor: Colors.successLight }]}>
                 <Icon name="cash" size={18} color={Colors.success} />
               </View>
-              <Text style={s.statAmount}>$975</Text>
+              <Text style={s.statAmount}>${revenue.toFixed(0)}</Text>
               <Text style={s.statLabel}>Revenue</Text>
             </View>
             <View style={s.statCard}>
@@ -178,48 +200,103 @@ export default function RestaurantDashboard() {
               <Text style={s.seeAll}>See All</Text>
             </TouchableOpacity>
           </View>
-          {orders.map((order, i) => (
-            <View key={i} style={s.card}>
-              <View style={[s.cardAccent, { backgroundColor: SemanticColors.eat }]} />
-              <View style={s.orderTop}>
-                <View style={s.orderIdRow}>
-                  <Text style={s.orderId}>{order.id}</Text>
-                  <View style={s.timeBadge}>
-                    <Icon name="time" size={12} color={Colors.textTertiary} />
-                    <Text style={s.orderTime}>{order.time}</Text>
+          {activeOrders.length === 0 && (
+            <View style={s.card}>
+              <Text style={s.emptyText}>No incoming orders right now.</Text>
+            </View>
+          )}
+          {activeOrders.map((order, i) => {
+            const action = ACTION_BY_STAGE[order.eatStage ?? 'placed'];
+            const isPreparing = order.eatStage === 'preparing';
+            return (
+              <View key={i} style={s.card}>
+                <View style={[s.cardAccent, { backgroundColor: SemanticColors.eat }]} />
+                <View style={s.orderTop}>
+                  <View style={s.orderIdRow}>
+                    <Text style={s.orderId}>#{order.id}</Text>
+                    <View style={s.timeBadge}>
+                      <Icon name="time" size={12} color={Colors.textTertiary} />
+                      <Text style={s.orderTime}>{order.eta}</Text>
+                    </View>
                   </View>
+                  <StatusBadge status={stageLabel(order)} />
                 </View>
-                <StatusBadge status={order.status} />
+                <Text style={s.orderCustomer}>{order.title}</Text>
+                <Text style={s.orderItems}>{order.date}</Text>
+                {isPreparing && (
+                  <View style={s.prepRow}>
+                    <View style={s.prepEtaBadge}>
+                      <Icon name="time-outline" size={12} color={Colors.info} />
+                      <Text style={s.prepEtaText}>Prep ETA {prepEtaFor(order)}</Text>
+                    </View>
+                    <TouchableOpacity
+                      style={[s.delayBtn, order.prepDelayed && s.delayBtnActive]}
+                      onPress={() => markPrepDelayed(order.id, !order.prepDelayed)}
+                      activeOpacity={0.7}
+                    >
+                      <Icon
+                        name="warning-outline"
+                        size={13}
+                        color={order.prepDelayed ? Colors.white : Colors.error}
+                      />
+                      <Text style={[s.delayBtnText, order.prepDelayed && s.delayBtnTextActive]}>
+                        {order.prepDelayed ? 'Late' : 'Late?'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+                <View style={s.orderBottom}>
+                  <Text style={s.orderTotal}>{order.amount}</Text>
+                  {action && (
+                    <Button
+                      title={action.label}
+                      variant={order.eatStage === 'placed' ? 'primary' : 'secondary'}
+                      size="small"
+                      fullWidth={false}
+                      onPress={() => updateEatStage(order.id, action.next)}
+                    />
+                  )}
+                </View>
               </View>
-              <Text style={s.orderCustomer}>{order.customer}</Text>
-              <Text style={s.orderItems}>{order.items}</Text>
-              <View style={s.orderBottom}>
-                <Text style={s.orderTotal}>{order.total}</Text>
-                <Button
-                  title={
-                    order.status === 'New'
-                      ? 'Accept'
-                      : order.status === 'Ready'
-                        ? 'Picked Up'
-                        : 'Update'
-                  }
-                  variant={order.status === 'New' ? 'primary' : 'secondary'}
-                  size="small"
-                  fullWidth={false}
-                  onPress={() => {
-                    setOrders((prev) =>
-                      prev.map((o) => {
-                        if (o.id !== order.id) return o;
-                        if (o.status === 'New') return { ...o, status: 'Preparing' };
-                        if (o.status === 'Preparing') return { ...o, status: 'Ready' };
-                        return { ...o, status: 'Picked Up' };
-                      })
-                    );
-                  }}
-                />
+            );
+          })}
+        </View>
+
+        <View style={s.section}>
+          <View style={s.sectionHeader}>
+            <Text style={s.sectionTitle}>Bvisa Flash Deal</Text>
+          </View>
+          {activeFlashDeal ? (
+            <View style={s.card}>
+              <View style={s.flashRow}>
+                <View style={[s.flashIcon, { backgroundColor: '#D32F2F' }]}>
+                  <Icon name="flame" size={18} color={Colors.white} />
+                </View>
+                <View style={s.flashContent}>
+                  <Text style={s.flashTitle}>{activeFlashDeal.title}</Text>
+                  <Text style={s.flashSub}>
+                    {activeFlashDeal.discountPct}% off ·{' '}
+                    {activeFlashDeal.active ? 'Live to customers' : 'Not active'}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={[s.flashToggle, activeFlashDeal.active && s.flashToggleActive]}
+                  onPress={() => toggleFlashDeal(activeFlashDeal.id)}
+                  activeOpacity={0.8}
+                >
+                  <Text
+                    style={[s.flashToggleText, activeFlashDeal.active && s.flashToggleTextActive]}
+                  >
+                    {activeFlashDeal.active ? 'LIVE' : 'OFF'}
+                  </Text>
+                </TouchableOpacity>
               </View>
             </View>
-          ))}
+          ) : (
+            <View style={s.card}>
+              <Text style={s.emptyText}>No flash deal configured.</Text>
+            </View>
+          )}
         </View>
 
         <View style={s.section}>
@@ -232,8 +309,8 @@ export default function RestaurantDashboard() {
             </TouchableOpacity>
           </View>
           <View style={s.card}>
-            {menuItems.map((item, i) => (
-              <View key={i} style={[s.menuRow, i < menuItems.length - 1 && s.menuRowBorder]}>
+            {menuPreview.map((item, i) => (
+              <View key={i} style={[s.menuRow, i < menuPreview.length - 1 && s.menuRowBorder]}>
                 <View style={s.menuLeft}>
                   <Text style={s.menuName}>{item.name}</Text>
                   <Text style={s.menuCategory}>{item.category}</Text>
@@ -257,19 +334,20 @@ export default function RestaurantDashboard() {
             <Text style={s.sectionTitle}>Recent Orders</Text>
           </View>
           <View style={s.card}>
+            {recentOrders.length === 0 && <Text style={s.emptyText}>No recent orders yet.</Text>}
             {recentOrders.map((order, i) => (
               <View
                 key={i}
                 style={[s.historyRow, i < recentOrders.length - 1 && s.historyRowBorder]}
               >
                 <View style={s.historyLeft}>
-                  <Text style={s.historyId}>{order.id}</Text>
-                  <Text style={s.historyCustomer}>{order.customer}</Text>
-                  <Text style={s.historyDate}>{order.time}</Text>
+                  <Text style={s.historyId}>#{order.id}</Text>
+                  <Text style={s.historyCustomer}>{order.title}</Text>
+                  <Text style={s.historyDate}>{order.date}</Text>
                 </View>
                 <View style={s.historyRight}>
-                  <Text style={s.historyTotal}>{order.total}</Text>
-                  <StatusBadge status={order.status} />
+                  <Text style={s.historyTotal}>{order.amount}</Text>
+                  <StatusBadge status={STATUS_LABEL[order.status]} />
                 </View>
               </View>
             ))}
@@ -536,4 +614,67 @@ const s = StyleSheet.create({
   bottomSpacer: {
     height: 100,
   },
+  emptyText: {
+    ...Typography.caption1,
+    color: Colors.textTertiary,
+    textAlign: 'center',
+    paddingVertical: Spacing.m,
+  },
+  prepRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.s,
+    marginBottom: Spacing.s,
+    marginLeft: Spacing.ms,
+  },
+  prepEtaBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xxs,
+    backgroundColor: Colors.infoLight,
+    borderRadius: BorderRadius.full,
+    paddingHorizontal: Spacing.s,
+    paddingVertical: Spacing.xxs,
+  },
+  prepEtaText: { ...Typography.caption2, color: Colors.info, fontWeight: '700' },
+  delayBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xxs,
+    borderRadius: BorderRadius.full,
+    paddingHorizontal: Spacing.s,
+    paddingVertical: Spacing.xxs,
+    borderWidth: 1,
+    borderColor: Colors.errorMuted,
+  },
+  delayBtnActive: { backgroundColor: Colors.error },
+  delayBtnText: { ...Typography.caption2, color: Colors.error, fontWeight: '700' },
+  delayBtnTextActive: { color: Colors.white },
+  flashRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s },
+  flashIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: BorderRadius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  flashContent: { flex: 1 },
+  flashTitle: { ...Typography.subhead, fontWeight: '700', color: Colors.textPrimary },
+  flashSub: { ...Typography.caption1, color: Colors.textTertiary, marginTop: Spacing.xxxs },
+  flashToggle: {
+    borderRadius: BorderRadius.full,
+    paddingHorizontal: Spacing.s,
+    paddingVertical: Spacing.xs,
+    borderWidth: 1,
+    borderColor: Colors.textTertiary,
+  },
+  flashToggleActive: { backgroundColor: '#D32F2F', borderColor: '#D32F2F' },
+  flashToggleText: {
+    ...Typography.caption2,
+    fontWeight: '800',
+    color: Colors.textSecondary,
+    letterSpacing: 0.5,
+  },
+  flashToggleTextActive: { color: Colors.white },
 });

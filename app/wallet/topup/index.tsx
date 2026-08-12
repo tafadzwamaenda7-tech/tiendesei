@@ -8,8 +8,8 @@ import {
   SafeAreaView,
   TextInput,
 } from 'react-native';
-import { useRouter } from 'expo-router';
 import { useSafeBack } from '../../../src/utils/navigation';
+import { useApp } from '../../../src/store/AppContext';
 import { Colors } from '../../../src/theme/colors';
 import { Typography } from '../../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../../src/theme/spacing';
@@ -37,12 +37,13 @@ const PAYMENT_METHODS = [
 ];
 
 export default function TopUpScreen() {
-  const router = useRouter();
   const safeBack = useSafeBack();
+  const { addToWallet } = useApp();
   const [selectedAmount, setSelectedAmount] = useState<number | null>(null);
   const [customAmount, setCustomAmount] = useState('');
   const [selectedMethod, setSelectedMethod] = useState('ecocash');
   const [loading, setLoading] = useState(true);
+  const [processing, setProcessing] = useState(false);
 
   useEffect(() => {
     const t = setTimeout(() => setLoading(false), 600);
@@ -50,6 +51,16 @@ export default function TopUpScreen() {
   }, []);
 
   const displayAmount = selectedAmount || (customAmount ? parseFloat(customAmount) : 0);
+
+  const handleAddMoney = () => {
+    if (displayAmount <= 0 || processing) return;
+    setProcessing(true);
+    setTimeout(() => {
+      addToWallet({ usd: displayAmount, zig: 0 });
+      setProcessing(false);
+      safeBack();
+    }, 400);
+  };
 
   if (loading) {
     return (
@@ -183,10 +194,10 @@ export default function TopUpScreen() {
 
           <View style={s.section}>
             <Button
-              title="Add Money"
-              onPress={() => safeBack()}
+              title={processing ? 'Adding…' : 'Add Money'}
+              onPress={handleAddMoney}
               variant="primary"
-              disabled={displayAmount <= 0}
+              disabled={displayAmount <= 0 || processing}
             />
           </View>
         </ScrollView>

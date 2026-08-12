@@ -52,6 +52,7 @@ export default function ProfileScreen() {
   const safeBack = useSafeBack();
   const { id } = useLocalSearchParams<{ id: string }>();
   const profile = FRIEND_PROFILES[id] || FRIEND_PROFILES.f1;
+  const [friendRequested, setFriendRequested] = useState(false);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     const timer = setTimeout(() => setLoading(false), 600);
@@ -99,7 +100,12 @@ export default function ProfileScreen() {
             <Text style={s.bio}>{profile.bio}</Text>
 
             <View style={s.actionRow}>
-              <Button title="Add Friend" onPress={() => {}} variant="primary" size="small" />
+              <Button
+                title={friendRequested ? 'Request Sent' : 'Add Friend'}
+                onPress={() => setFriendRequested(true)}
+                variant={friendRequested ? 'outline' : 'primary'}
+                size="small"
+              />
               <Button
                 title="Message"
                 onPress={() => router.push('/messages' as any)}

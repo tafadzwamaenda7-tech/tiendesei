@@ -15,9 +15,12 @@ import { Colors, SemanticColors } from '../../src/theme/colors';
 import { Typography } from '../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../src/theme/spacing';
 import { Icon } from '../../src/components/Icon';
+import { CheckoutSteps } from '../../src/components/checkout/CheckoutSteps';
+import { CheckoutPaymentMethods } from '../../src/components/checkout/CheckoutPaymentMethods';
+import { getCheckoutConfig } from '../../src/config/checkoutConfig';
 import { SkeletonLoader, SkeletonCard } from '../../src/components/SkeletonLoader';
 
-const STEP_LABELS = ['Delivery', 'Payment', 'Confirm'];
+const { steps: STEP_LABELS, paymentMethods: PAYMENT_METHODS, accent } = getCheckoutConfig('eat');
 
 const ADDRESSES = [
   { id: 'home', label: 'Home', address: '123 Samora Machel Ave, Harare' },
@@ -36,12 +39,6 @@ const PICKUP_TIMES = [
   { id: '1hr', label: 'Ready in 1 hour', detail: '1 hour' },
 ];
 
-const PAYMENT_METHODS = [
-  { id: 'ecocash', label: 'EcoCash', icon: 'phone-portrait-outline', detail: '+263 77 123 4567' },
-  { id: 'visa', label: 'Visa', icon: 'card-outline', detail: '**** 4242' },
-  { id: 'joint', label: 'Joint Account', icon: 'people-outline', detail: 'Joint Savings' },
-];
-
 const RESTAURANT_ADDRESS = '123 First St, Harare';
 
 export default function FoodCheckoutScreen() {
@@ -54,8 +51,12 @@ export default function FoodCheckoutScreen() {
 
   const router = useRouter();
   const safeBack = useSafeBack();
-  const { cart, placeOrder, clearCart } = useApp();
+  const { cart, placeOrder, clearCart, walletBalance, deductFromWallet, createOrderEscrow } =
+    useApp();
   const eatItems = cart.filter((item: any) => item.mode === 'eat');
+  const needsDietaryAck = eatItems.some(
+    (item: any) => Array.isArray(item.dietary) && item.dietary.length > 0
+  );
 
   const [step, setStep] = useState(0);
   const [fulfillmentMode, setFulfillmentMode] = useState<'delivery' | 'pickup'>('delivery');
@@ -66,6 +67,7 @@ export default function FoodCheckoutScreen() {
   const [selectedPayment, setSelectedPayment] = useState('ecocash');
   const [promoCode, setPromoCode] = useState('');
   const [promoApplied, setPromoApplied] = useState(false);
+  const [dietaryAcknowledged, setDietaryAcknowledged] = useState(false);
   const [toast, setToast] = useState('');
 
   const subtotal = eatItems.reduce(
@@ -76,7 +78,7 @@ export default function FoodCheckoutScreen() {
   const discount = promoApplied ? subtotal * 0.1 : 0;
   const commission = Math.round(subtotal * 0.15 * 100) / 100;
   const restaurantPayout = Math.round(subtotal * 0.85 * 100) / 100;
-  const total = subtotal + deliveryFee - discount;
+  const total = subtotal + deliveryFee - discount + commission;
 
   const currentTimes = fulfillmentMode === 'delivery' ? DELIVERY_TIMES : PICKUP_TIMES;
   const displayPhone =
@@ -94,8 +96,24 @@ export default function FoodCheckoutScreen() {
 
   const handlePlaceOrder = () => {
     if (eatItems.length === 0) return;
+    if (needsDietaryAck && !dietaryAcknowledged) {
+      setToast('Please confirm dietary information first');
+      setTimeout(() => setToast(''), 2000);
+      return;
+    }
+    if (walletBalance.usd < total) {
+      setToast('Insufficient wallet balance');
+      setTimeout(() => setToast(''), 2500);
+      return;
+    }
     const addr = ADDRESSES.find((a) => a.id === selectedAddress);
-    placeOrder({
+    const payeeName = eatItems[0]?.vendor ?? 'Restaurant';
+    const deducted = deductFromWallet({ usd: total, zig: 0 });
+    if (!deducted) {
+      setToast('Payment failed — try again');
+      return;
+    }
+    const orderId = placeOrder({
       items: [...eatItems],
       subtotal,
       deliveryFee,
@@ -103,7 +121,15 @@ export default function FoodCheckoutScreen() {
       total,
       paymentMethod: PAYMENT_METHODS.find((p) => p.id === selectedPayment)?.label ?? 'EcoCash',
       deliveryAddress: fulfillmentMode === 'pickup' ? RESTAURANT_ADDRESS : (addr?.address ?? ''),
+      fulfillmentMode,
+      dietaryAcknowledged,
     });
+    createOrderEscrow(
+      orderId,
+      'eat',
+      { payeeId: 'restaurant', payeeName, role: 'restaurant', amount: subtotal + deliveryFee },
+      total
+    );
     clearCart();
     setToast('Order placed!');
     setTimeout(() => {
@@ -126,30 +152,6 @@ export default function FoodCheckoutScreen() {
     }
     setTimeout(() => setToast(''), 2000);
   };
-
-  const renderStepIndicator = () => (
-    <View style={s.stepIndicator}>
-      {STEP_LABELS.map((label, i) => (
-        <React.Fragment key={label}>
-          <View style={s.stepDotWrap}>
-            <View
-              style={[s.stepDot, i < step && s.stepDotCompleted, i === step && s.stepDotActive]}
-            >
-              {i < step ? (
-                <Icon name="checkmark" size={14} color={Colors.white} />
-              ) : (
-                <Text style={[s.stepDotText, i <= step && s.stepDotTextActive]}>{i + 1}</Text>
-              )}
-            </View>
-            <Text style={[s.stepLabel, i <= step && s.stepLabelActive]}>{label}</Text>
-          </View>
-          {i < STEP_LABELS.length - 1 && (
-            <View style={[s.stepConnector, i < step && s.stepConnectorActive]} />
-          )}
-        </React.Fragment>
-      ))}
-    </View>
-  );
 
   const renderDeliveryStep = () => (
     <>
@@ -339,25 +341,30 @@ export default function FoodCheckoutScreen() {
       )}
 
       <Text style={[s.sectionTitle, { marginTop: Spacing.xl }]}>Payment Method</Text>
-      {PAYMENT_METHODS.map((pm) => (
+      <CheckoutPaymentMethods
+        methods={PAYMENT_METHODS}
+        selected={selectedPayment}
+        onSelect={setSelectedPayment}
+        accent={accent}
+      />
+
+      {needsDietaryAck && (
         <TouchableOpacity
-          key={pm.id}
-          style={[s.optionCard, selectedPayment === pm.id && s.optionCardActive]}
-          onPress={() => setSelectedPayment(pm.id)}
-          activeOpacity={0.7}
+          style={[s.dietaryCard, dietaryAcknowledged && s.dietaryCardActive]}
+          onPress={() => setDietaryAcknowledged((v) => !v)}
+          activeOpacity={0.85}
         >
-          <View style={[s.radioOuter, selectedPayment === pm.id && s.radioOuterActive]}>
-            {selectedPayment === pm.id && <View style={s.radioInner} />}
+          <View style={[s.checkboxOuter, dietaryAcknowledged && s.checkboxOuterActive]}>
+            {dietaryAcknowledged && <Icon name="checkmark" size={14} color={Colors.white} />}
           </View>
-          <View style={s.pmIconCircle}>
-            <Icon name={pm.icon} size={16} color={SemanticColors.eat} />
-          </View>
-          <View style={s.optionContent}>
-            <Text style={s.optionLabel}>{pm.label}</Text>
-            <Text style={s.optionDesc}>{pm.detail}</Text>
+          <View style={s.dietaryContent}>
+            <Text style={s.dietaryTitle}>Dietary Information Confirmed</Text>
+            <Text style={s.dietaryDesc}>
+              I confirm the dietary preferences for my order items were communicated correctly.
+            </Text>
           </View>
         </TouchableOpacity>
-      ))}
+      )}
     </>
   );
 
@@ -476,6 +483,21 @@ export default function FoodCheckoutScreen() {
             <Text style={s.escrowTotalValue}>${total.toFixed(2)}</Text>
           </View>
         </View>
+
+        <View style={s.escrowNote}>
+          <Icon name="shield-checkmark-outline" size={18} color={Colors.primary} />
+          <Text style={s.escrowNoteText}>
+            ${total.toFixed(2)} will be held in escrow and released on{' '}
+            {fulfillmentMode === 'pickup' ? 'collection' : 'delivery'}.
+          </Text>
+        </View>
+        <View style={s.walletRow}>
+          <Icon name="wallet-outline" size={16} color={SemanticColors.eat} />
+          <Text style={s.walletText}>
+            Wallet balance: ${walletBalance.usd.toFixed(2)} USD
+            {walletBalance.usd >= total ? ' · Available' : ' · Insufficient for this order'}
+          </Text>
+        </View>
       </>
     );
   };
@@ -508,7 +530,7 @@ export default function FoodCheckoutScreen() {
         <View style={{ width: 44 }} />
       </View>
 
-      {renderStepIndicator()}
+      <CheckoutSteps steps={STEP_LABELS} current={step} accent={accent.color} />
 
       <ScrollView
         style={s.scroll}
@@ -571,49 +593,6 @@ const s = StyleSheet.create({
   headerTitle: { ...Typography.headline },
   scroll: { flex: 1 },
   scrollContent: { paddingHorizontal: Spacing.l, paddingTop: Spacing.m },
-  stepIndicator: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'center',
-    paddingHorizontal: Spacing.l,
-    paddingVertical: Spacing.m,
-    backgroundColor: Colors.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.borderLight,
-  },
-  stepDotWrap: { alignItems: 'center', width: 70 },
-  stepDot: {
-    width: 32,
-    height: 32,
-    borderRadius: BorderRadius.full,
-    backgroundColor: Colors.surfaceSecondary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: Colors.border,
-  },
-  stepDotActive: { backgroundColor: SemanticColors.eat, borderColor: SemanticColors.eat },
-  stepDotCompleted: { backgroundColor: SemanticColors.eat, borderColor: SemanticColors.eat },
-  stepDotText: { ...Typography.caption1, fontWeight: '600', color: Colors.textTertiary },
-  stepDotTextActive: { color: Colors.white },
-  stepLabel: {
-    ...Typography.caption2,
-    color: Colors.textTertiary,
-    marginTop: Spacing.xxs,
-    fontWeight: '500',
-    textTransform: 'none',
-    letterSpacing: 0,
-  },
-  stepLabelActive: { color: SemanticColors.eat, fontWeight: '600' },
-  stepConnector: {
-    flex: 1,
-    height: 2,
-    backgroundColor: Colors.border,
-    marginTop: 15,
-    marginHorizontal: Spacing.xxs,
-    borderRadius: 1,
-  },
-  stepConnectorActive: { backgroundColor: SemanticColors.eat },
   sectionTitle: { ...Typography.headline, color: Colors.textPrimary, marginBottom: Spacing.m },
   toggleRow: { flexDirection: 'row', gap: Spacing.s, marginBottom: Spacing.m },
   fulfillmentCard: {
@@ -819,6 +798,59 @@ const s = StyleSheet.create({
   escrowDivider: { height: 1, backgroundColor: Colors.divider, marginVertical: Spacing.s },
   escrowLabel: { ...Typography.footnote, color: Colors.textTertiary },
   escrowValue: { ...Typography.subhead, fontWeight: '500', color: Colors.textPrimary },
+  escrowNote: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.s,
+    backgroundColor: Colors.infoLight,
+    borderRadius: BorderRadius.m,
+    padding: Spacing.m,
+    marginTop: Spacing.m,
+  },
+  escrowNoteText: {
+    ...Typography.caption1,
+    color: Colors.textSecondary,
+    flex: 1,
+    fontWeight: '600',
+  },
+  walletRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.s,
+    marginTop: Spacing.m,
+  },
+  walletText: { ...Typography.caption1, color: Colors.textSecondary },
+
+  dietaryCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.s,
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.m,
+    padding: Spacing.m,
+    marginTop: Spacing.xl,
+    borderWidth: 2,
+    borderColor: Colors.border,
+  },
+  dietaryCardActive: { borderColor: SemanticColors.eat, backgroundColor: SemanticColors.eatLight },
+  checkboxOuter: {
+    width: 24,
+    height: 24,
+    borderRadius: BorderRadius.xs,
+    borderWidth: 2,
+    borderColor: Colors.textTertiary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkboxOuterActive: { borderColor: SemanticColors.eat, backgroundColor: SemanticColors.eat },
+  dietaryContent: { flex: 1 },
+  dietaryTitle: {
+    ...Typography.subhead,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    marginBottom: Spacing.xxxs,
+  },
+  dietaryDesc: { ...Typography.caption1, color: Colors.textSecondary },
 
   bottomBar: {
     padding: Spacing.m,

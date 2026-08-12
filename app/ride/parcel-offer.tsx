@@ -23,13 +23,18 @@ const QUICK_INCREMENTS = [1, 2, 5];
 export default function ParcelOfferScreen() {
   const router = useRouter();
   const safeBack = useSafeBack();
-  const { pickup, dropoff, vehicleName, weight, fare } = useLocalSearchParams<{
-    pickup?: string;
-    dropoff?: string;
-    vehicleName?: string;
-    weight?: string;
-    fare?: string;
-  }>();
+  const { pickup, dropoff, vehicleName, weight, fare, item, recipientName, recipientPhone, notes } =
+    useLocalSearchParams<{
+      pickup?: string;
+      dropoff?: string;
+      vehicleName?: string;
+      weight?: string;
+      fare?: string;
+      item?: string;
+      recipientName?: string;
+      recipientPhone?: string;
+      notes?: string;
+    }>();
 
   const recommended = parseFloat(fare || '0') || 0;
   const [amount, setAmount] = useState(recommended > 0 ? recommended.toFixed(2) : '');
@@ -58,6 +63,12 @@ export default function ParcelOfferScreen() {
         dropoff: dropoff || '456 High St, Harare',
         fare: amount,
         mode: 'parcel',
+        vehicleName,
+        weight,
+        item: item || '',
+        recipientName: recipientName || '',
+        recipientPhone: recipientPhone || '',
+        notes: notes || '',
       },
     });
   };

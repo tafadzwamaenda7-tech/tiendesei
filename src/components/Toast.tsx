@@ -4,6 +4,7 @@ import { Colors } from '../theme/colors';
 import { Typography } from '../theme/typography';
 import { BorderRadius, Shadow } from '../theme/spacing';
 import { Icon } from './Icon';
+import { USE_NATIVE_DRIVER } from '../../src/utils/animations';
 
 interface ToastProps {
   message: string;
@@ -26,14 +27,26 @@ export function Toast({ message, visible, onHide, type = 'success' }: ToastProps
   useEffect(() => {
     if (visible) {
       Animated.parallel([
-        Animated.timing(opacity, { toValue: 1, duration: 200, useNativeDriver: true }),
-        Animated.timing(translateY, { toValue: 0, duration: 200, useNativeDriver: true }),
+        Animated.timing(opacity, { toValue: 1, duration: 200, useNativeDriver: USE_NATIVE_DRIVER }),
+        Animated.timing(translateY, {
+          toValue: 0,
+          duration: 200,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
       ]).start();
 
       const timer = setTimeout(() => {
         Animated.parallel([
-          Animated.timing(opacity, { toValue: 0, duration: 200, useNativeDriver: true }),
-          Animated.timing(translateY, { toValue: -20, duration: 200, useNativeDriver: true }),
+          Animated.timing(opacity, {
+            toValue: 0,
+            duration: 200,
+            useNativeDriver: USE_NATIVE_DRIVER,
+          }),
+          Animated.timing(translateY, {
+            toValue: -20,
+            duration: 200,
+            useNativeDriver: USE_NATIVE_DRIVER,
+          }),
         ]).start(() => onHide());
       }, 1800);
 

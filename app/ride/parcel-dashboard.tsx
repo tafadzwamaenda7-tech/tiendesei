@@ -12,13 +12,13 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeBack } from '../../src/utils/navigation';
+import { useApp } from '../../src/store/AppContext';
 import { Colors } from '../../src/theme/colors';
 import { Typography } from '../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../src/theme/spacing';
 import { Icon, IconCircle } from '../../src/components/Icon';
 import {
   PARCEL_SERVICES,
-  MOCK_SHIPMENTS,
   MOCK_COURIER,
   STATUS_META,
   QUICK_ACTIONS,
@@ -40,11 +40,12 @@ const LIVE_STEPS = ['Ordered', 'Picked up', 'In transit', 'Delivering'];
 export default function ParcelDashboard() {
   const router = useRouter();
   const safeBack = useSafeBack();
+  const { parcelShipments } = useApp();
   const [activeTab, setActiveTab] = useState<Tab>('all');
 
-  const liveShipment = MOCK_SHIPMENTS.find((s) => s.status === 'transit') ?? MOCK_SHIPMENTS[0];
+  const liveShipment = parcelShipments.find((s) => s.status === 'transit') ?? parcelShipments[0];
 
-  const shipments = MOCK_SHIPMENTS.filter((s) => activeTab === 'all' || s.status === activeTab);
+  const shipments = parcelShipments.filter((s) => activeTab === 'all' || s.status === activeTab);
 
   const openDetail = (shipment: Shipment) =>
     router.push({ pathname: '/ride/parcel-track', params: { id: shipment.id } });

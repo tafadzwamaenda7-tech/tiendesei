@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Switch, StyleSheet } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
 import { Colors, SemanticColors } from '../../../src/theme/colors';
 import { Typography } from '../../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../../src/theme/spacing';
@@ -10,90 +9,44 @@ import { SkeletonLoader, SkeletonCard } from '../../../src/components/SkeletonLo
 import { useSafeBack } from '../../../src/utils/navigation';
 import { useApp } from '../../../src/store/AppContext';
 import { RoleSwitcher } from '../../../src/components/RoleSwitcher';
-
-const CATEGORIES = ['All', 'Electronics', 'Clothing', 'Home', 'Food'];
-
-const MOCK_ITEMS = [
-  {
-    id: 'inv1',
-    name: 'iPhone 15 Pro',
-    sku: 'APH-001',
-    price: '$899',
-    stock: 12,
-    category: 'Electronics',
-    lowStock: false,
-  },
-  {
-    id: 'inv2',
-    name: 'Samsung Galaxy S24',
-    sku: 'APH-002',
-    price: '$799',
-    stock: 8,
-    category: 'Electronics',
-    lowStock: false,
-  },
-  {
-    id: 'inv3',
-    name: 'T-Shirt (Cotton)',
-    sku: 'CLO-001',
-    price: '$15',
-    stock: 45,
-    category: 'Clothing',
-    lowStock: false,
-  },
-  {
-    id: 'inv4',
-    name: 'Jeans (Slim Fit)',
-    sku: 'CLO-002',
-    price: '$35',
-    stock: 22,
-    category: 'Clothing',
-    lowStock: false,
-  },
-  {
-    id: 'inv5',
-    name: 'Blender Pro',
-    sku: 'HOM-001',
-    price: '$65',
-    stock: 3,
-    category: 'Home',
-    lowStock: true,
-  },
-  {
-    id: 'inv6',
-    name: 'Coffee Maker',
-    sku: 'HOM-002',
-    price: '$45',
-    stock: 0,
-    category: 'Home',
-    lowStock: true,
-  },
-  {
-    id: 'inv7',
-    name: 'Cooking Oil 2L',
-    sku: 'FOD-001',
-    price: '$8',
-    stock: 60,
-    category: 'Food',
-    lowStock: false,
-  },
-  {
-    id: 'inv8',
-    name: 'Rice 5kg',
-    sku: 'FOD-002',
-    price: '$12',
-    stock: 35,
-    category: 'Food',
-    lowStock: false,
-  },
-];
+import { Toast } from '../../../src/components/Toast';
 
 export default function InventoryScreen() {
-  const router = useRouter();
   const safeBack = useSafeBack();
+  const { stocks, restockItem } = useApp();
   const [activeCategory, setActiveCategory] = useState('All');
   const [showLowStock, setShowLowStock] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [toastMessage, setToastMessage] = useState('');
+  const [toastVisible, setToastVisible] = useState(false);
+  const [toastType, setToastType] = useState<'success' | 'error' | 'info'>('success');
+
+  const showToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
+    setToastType(type);
+    setToastMessage(message);
+    setToastVisible(true);
+  };
+
+  const CATEGORIES = ['All', ...Array.from(new Set(stocks.map((st) => st.category)))];
+  const items = stocks.map((st) => ({
+    id: st.id,
+    name: st.name,
+    sku: st.id,
+    price: `$${st.priceUsd.toFixed(2)}`,
+    stock: st.qty,
+    category: st.category,
+    lowStock: st.qty <= st.min,
+  }));
+
+  const restockAllLow = () => {
+    const low = stocks.filter((st) => st.qty <= st.min);
+    if (low.length === 0) {
+      showToast('No low-stock items to restock', 'info');
+      return;
+    }
+    low.forEach((st) => restockItem(st.id, 10));
+    showToast(`Restocked ${low.length} low items +10 each`, 'success');
+  };
 
   useEffect(() => {
     const timer = setTimeout(() => setLoading(false), 600);
@@ -128,18 +81,24 @@ export default function InventoryScreen() {
   }
 
   let filtered =
-    activeCategory === 'All' ? MOCK_ITEMS : MOCK_ITEMS.filter((i) => i.category === activeCategory);
+    activeCategory === 'All' ? items : items.filter((i) => i.category === activeCategory);
   if (showLowStock) filtered = filtered.filter((i) => i.lowStock || i.stock === 0);
 
   return (
     <SafeAreaView style={s.container} edges={['top']}>
+      <Toast
+        message={toastMessage}
+        visible={toastVisible}
+        onHide={() => setToastVisible(false)}
+        type={toastType}
+      />
       <View style={s.header}>
         <TouchableOpacity style={s.backBtn} onPress={() => safeBack('/provider/shop-dashboard')}>
           <Icon name="chevron-back" size={20} color={Colors.textPrimary} />
         </TouchableOpacity>
         <Text style={s.headerTitle}>Inventory</Text>
         <RoleSwitcher />
-        <TouchableOpacity style={s.addBtn}>
+        <TouchableOpacity style={s.addBtn} onPress={restockAllLow} activeOpacity={0.7}>
           <Icon name="add" size={20} color={Colors.primary} />
         </TouchableOpacity>
       </View>
@@ -234,7 +193,22 @@ export default function InventoryScreen() {
                     {isOut ? 'Out of stock' : `${item.stock} units`}
                   </Text>
                 </View>
-                <Text style={s.itemCategory}>{item.category}</Text>
+                <View style={s.itemActions}>
+                  <Text style={s.itemCategory}>{item.category}</Text>
+                  {(isOut || isLow) && (
+                    <TouchableOpacity
+                      style={s.restockBtn}
+                      onPress={() => {
+                        restockItem(item.id, 10);
+                        showToast(`${item.name} restocked +10`, 'success');
+                      }}
+                      activeOpacity={0.8}
+                    >
+                      <Icon name="add" size={14} color={Colors.white} />
+                      <Text style={s.restockBtnText}>Restock +10</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
               </View>
             </View>
           );
@@ -331,4 +305,15 @@ const s = StyleSheet.create({
   },
   stockText: { ...Typography.caption1, fontWeight: '600' },
   itemCategory: { ...Typography.caption2, color: Colors.textTertiary },
+  itemActions: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s },
+  restockBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xxs,
+    backgroundColor: SemanticColors.shop,
+    paddingHorizontal: Spacing.s,
+    paddingVertical: Spacing.xxs,
+    borderRadius: BorderRadius.full,
+  },
+  restockBtnText: { ...Typography.caption2, fontWeight: '700', color: Colors.white },
 });

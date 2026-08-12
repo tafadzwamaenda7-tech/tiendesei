@@ -20,6 +20,7 @@ import { SkeletonLoader } from '../../src/components/SkeletonLoader';
 import { useSafeBack } from '../../src/utils/navigation';
 import { useApp, CartItemType } from '../../src/store/AppContext';
 import { Toast } from '../../src/components/Toast';
+import { USE_NATIVE_DRIVER } from '../../src/utils/animations';
 
 const PAD = 20;
 
@@ -216,8 +217,16 @@ export default function AIAssistantScreen() {
     if (isListening) {
       const pulse = Animated.loop(
         Animated.sequence([
-          Animated.timing(pulseAnim, { toValue: 0.4, duration: 800, useNativeDriver: true }),
-          Animated.timing(pulseAnim, { toValue: 1, duration: 800, useNativeDriver: true }),
+          Animated.timing(pulseAnim, {
+            toValue: 0.4,
+            duration: 800,
+            useNativeDriver: USE_NATIVE_DRIVER,
+          }),
+          Animated.timing(pulseAnim, {
+            toValue: 1,
+            duration: 800,
+            useNativeDriver: USE_NATIVE_DRIVER,
+          }),
         ])
       );
       pulse.start();

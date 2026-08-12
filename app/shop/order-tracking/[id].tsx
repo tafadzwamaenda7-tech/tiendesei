@@ -17,9 +17,32 @@ import { Typography } from '../../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../../src/theme/spacing';
 import { Icon } from '../../../src/components/Icon';
 import { SkeletonLoader } from '../../../src/components/SkeletonLoader';
-import { OrderMap } from '../../../src/components/InteractiveMap';
+import { OrderMap } from '../../../src/components/TrackingMap';
 import { QRCode } from '../../../src/components/QRCode';
 import { useApp } from '../../../src/store/AppContext';
+import type { OrderLifecycleStatus } from '../../../src/store/AppContext';
+import { USE_NATIVE_DRIVER } from '../../../src/utils/animations';
+
+function moneyFromAmount(amount: string): number {
+  return parseFloat(amount.replace(/[^0-9.]/g, '')) || 0;
+}
+
+function mapHistoryStatus(status: OrderLifecycleStatus): string {
+  switch (status) {
+    case 'pending':
+      return 'payment_authorized';
+    case 'processing':
+      return 'pickup_confirmed';
+    case 'in_transit':
+    case 'out_for_delivery':
+      return 'in_transit';
+    case 'completed':
+      return 'dropoff_confirmed';
+    case 'canceled':
+    case 'disputed':
+      return 'in_transit';
+  }
+}
 
 const ORDER_FALLBACK = {
   id: 'ORD-98765',
@@ -30,7 +53,7 @@ const ORDER_FALLBACK = {
     { name: 'iPhone 15 Pro', qty: 1, price: 899 },
     { name: 'Phone Case', qty: 2, price: 15 },
   ],
-  fulfillment: 'delivery',
+  fulfillment: 'delivery' as const,
   address: '123 Main St, Harare',
   driver: { name: 'Tinashe M.', vehicle: 'Toyota Corolla (ABC 1234)', rating: 4.8 },
   eta: '15 mins',
@@ -79,110 +102,195 @@ const ORDER_FALLBACK = {
   },
 };
 
-const TIMELINE_STEPS = [
-  {
-    key: 'payment_authorized',
-    label: 'Payment Authorized',
-    description: 'Funds held in escrow. Order placed.',
-    icon: 'shield-checkmark-outline',
-    completed: true,
-  },
-  {
-    key: 'qr_generated',
-    label: 'QR Code Generated',
-    description: 'Tasker/Driver received the QR code.',
-    icon: 'qr-code-outline',
-    completed: true,
-  },
-  {
-    key: 'pickup_confirmed',
-    label: 'Pickup Confirmed',
-    description: 'QR scanned at shop. Shop credited.',
-    icon: 'checkmark-circle-outline',
-    completed: true,
-  },
-  {
-    key: 'in_transit',
-    label: 'In Transit',
-    description: 'Order is on the way to you.',
-    icon: 'car-outline',
-    completed: false,
-    active: true,
-  },
-  {
-    key: 'dropoff_confirmed',
-    label: 'Delivered',
-    description: 'Two-step verification complete.',
-    icon: 'location-outline',
-    completed: false,
-  },
-];
+const STATUS_STEP: Record<string, number> = {
+  pending: 0,
+  processing: 2,
+  in_transit: 3,
+  out_for_delivery: 3,
+  completed: 4,
+  canceled: 0,
+  disputed: 3,
+};
+
+const STATUS_LABEL: Record<string, string> = {
+  payment_authorized: 'Payment Authorized',
+  qr_generated: 'QR Ready',
+  pickup_confirmed: 'Pickup Confirmed',
+  in_transit: 'In Transit',
+  dropoff_confirmed: 'Delivered',
+};
+
+function getTimelineSteps(
+  status: string,
+  fulfillment: 'pickup' | 'delivery'
+): {
+  key: string;
+  label: string;
+  description: string;
+  icon: string;
+  completed: boolean;
+  active: boolean;
+}[] {
+  const template =
+    fulfillment === 'pickup'
+      ? [
+          {
+            key: 'payment_authorized',
+            label: 'Payment Authorized',
+            description: 'Funds held in escrow. Order placed.',
+            icon: 'shield-checkmark-outline',
+          },
+          {
+            key: 'order_confirmed',
+            label: 'Order Confirmed',
+            description: 'Shop is preparing your order.',
+            icon: 'checkmark-circle-outline',
+          },
+          {
+            key: 'ready_for_pickup',
+            label: 'Ready for Pickup',
+            description: 'Show your QR code at the shop counter.',
+            icon: 'qr-code-outline',
+          },
+          {
+            key: 'picked_up',
+            label: 'Picked Up',
+            description: 'QR scanned. Order collected.',
+            icon: 'checkmark-circle-outline',
+          },
+          {
+            key: 'completed',
+            label: 'Completed',
+            description: 'Order complete. Escrow settled.',
+            icon: 'location-outline',
+          },
+        ]
+      : [
+          {
+            key: 'payment_authorized',
+            label: 'Payment Authorized',
+            description: 'Funds held in escrow. Order placed.',
+            icon: 'shield-checkmark-outline',
+          },
+          {
+            key: 'qr_generated',
+            label: 'QR Code Generated',
+            description: 'QR code ready for the courier.',
+            icon: 'qr-code-outline',
+          },
+          {
+            key: 'pickup_confirmed',
+            label: 'Pickup Confirmed',
+            description: 'QR scanned at shop. Shop credited.',
+            icon: 'checkmark-circle-outline',
+          },
+          {
+            key: 'in_transit',
+            label: 'In Transit',
+            description: 'Order is on the way to you.',
+            icon: 'car-outline',
+          },
+          {
+            key: 'dropoff_confirmed',
+            label: 'Delivered',
+            description: 'Two-step verification complete.',
+            icon: 'location-outline',
+          },
+        ];
+  const activeIdx = STATUS_STEP[status] ?? 0;
+  const isDone = status === 'completed';
+  return template.map((step, index) => ({
+    ...step,
+    completed: isDone ? true : index < activeIdx,
+    active: isDone ? false : index === activeIdx,
+  }));
+}
 
 export default function OrderTrackingScreen() {
   const [loading, setLoading] = useState(true);
   const safeBack = useSafeBack();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { currentOrder } = useApp();
+  const { currentOrder, orderHistory, cancelOrder, orderEscrows } = useApp();
 
-  const ORDER =
-    currentOrder && currentOrder.id === (id as string)
-      ? {
-          id: currentOrder.id,
-          shopName: currentOrder.items[0]?.vendor || currentOrder.items[0]?.name || 'Tiendesei',
-          total: currentOrder.total,
-          status: 'in_transit' as const,
-          items: currentOrder.items.map((i) => ({
-            name: i.name,
-            qty: i.qty,
-            price: i.price.usd,
-          })),
-          fulfillment: 'delivery' as const,
-          address: currentOrder.deliveryAddress,
-          driver: { name: 'Tinashe M.', vehicle: 'Toyota Corolla (ABC 1234)', rating: 4.8 },
-          eta: '15 mins',
-          escrow: {
-            total: currentOrder.total,
-            shopSubtotal: currentOrder.subtotal,
-            deliveryFee: currentOrder.deliveryFee,
-            commission: currentOrder.tax,
-            taskerPaymentNote: 'Paid separately by platform after delivery confirmation.',
+  const orderEntry = orderHistory.find((o) => o.id === (id as string));
+  const liveOrder = currentOrder && currentOrder.id === (id as string) ? currentOrder : null;
+
+  const ORDER = liveOrder
+    ? {
+        id: liveOrder.id,
+        shopName: liveOrder.items[0]?.vendor || liveOrder.items[0]?.name || 'Tiendesei',
+        total: liveOrder.total,
+        status: 'in_transit' as const,
+        items: liveOrder.items.map((i) => ({
+          name: i.name,
+          qty: i.qty,
+          price: i.price.usd,
+        })),
+        fulfillment: (liveOrder.fulfillmentMode ?? 'delivery') as 'pickup' | 'delivery',
+        address: liveOrder.deliveryAddress,
+        driver: { name: 'Tinashe M.', vehicle: 'Toyota Corolla (ABC 1234)', rating: 4.8 },
+        eta: '15 mins',
+        escrow: {
+          total: liveOrder.total,
+          shopSubtotal: liveOrder.subtotal,
+          deliveryFee: liveOrder.deliveryFee,
+          commission: liveOrder.tax,
+          taskerPaymentNote: 'Paid separately by platform after delivery confirmation.',
+        },
+        notifications: [
+          {
+            id: 'n1',
+            type: 'shop_notified',
+            message: `${liveOrder.items[0]?.vendor || 'Shop'} notified — Tasker/Driver assigned`,
+            time: '2 min ago',
+            icon: 'notifications-outline',
+            color: Colors.info,
           },
-          notifications: [
+          {
+            id: 'n2',
+            type: 'qr_scanned',
+            message: 'QR code scanned at shop — Shop credited',
+            time: '8 min ago',
+            icon: 'checkmark-circle-outline',
+            color: Colors.success,
+          },
+          {
+            id: 'n3',
+            type: 'in_transit',
+            message: 'Order picked up — In transit to you',
+            time: '10 min ago',
+            icon: 'car-outline',
+            color: Colors.primary,
+          },
+        ],
+        performance: {
+          assignedAt: '10:05 AM',
+          pickedUpAt: '10:12 AM',
+          pickupTimeMin: 7,
+          estimatedDropoff: '10:27 AM',
+          deliveryTimeMin: null,
+          rating: null,
+          totalDeliveries: 234,
+          completionRate: 98,
+        },
+      }
+    : orderEntry
+      ? {
+          ...ORDER_FALLBACK,
+          id: orderEntry.id,
+          shopName: orderEntry.provider || 'Tiendesei',
+          total: moneyFromAmount(orderEntry.amount),
+          status: mapHistoryStatus(orderEntry.status),
+          items: [
             {
-              id: 'n1',
-              type: 'shop_notified',
-              message: `${currentOrder.items[0]?.vendor || 'Shop'} notified — Tasker/Driver assigned`,
-              time: '2 min ago',
-              icon: 'notifications-outline',
-              color: Colors.info,
-            },
-            {
-              id: 'n2',
-              type: 'qr_scanned',
-              message: 'QR code scanned at shop — Shop credited',
-              time: '8 min ago',
-              icon: 'checkmark-circle-outline',
-              color: Colors.success,
-            },
-            {
-              id: 'n3',
-              type: 'in_transit',
-              message: 'Order picked up — In transit to you',
-              time: '10 min ago',
-              icon: 'car-outline',
-              color: Colors.primary,
+              name: orderEntry.title || orderEntry.provider,
+              qty: 1,
+              price: moneyFromAmount(orderEntry.amount),
             },
           ],
-          performance: {
-            assignedAt: '10:05 AM',
-            pickedUpAt: '10:12 AM',
-            pickupTimeMin: 7,
-            estimatedDropoff: '10:27 AM',
-            deliveryTimeMin: null,
-            rating: null,
-            totalDeliveries: 234,
-            completionRate: 98,
-          },
+          address: 'Delivery address on file',
+          eta: orderEntry.eta ?? ORDER_FALLBACK.eta,
+          fulfillment: (orderEntry.fulfillmentMode ?? 'delivery') as 'pickup' | 'delivery',
         }
       : ORDER_FALLBACK;
 
@@ -209,26 +317,55 @@ export default function OrderTrackingScreen() {
   useEffect(() => {
     const anim = Animated.loop(
       Animated.sequence([
-        Animated.timing(pulseAnim, { toValue: 0.3, duration: 1000, useNativeDriver: true }),
-        Animated.timing(pulseAnim, { toValue: 1, duration: 1000, useNativeDriver: true }),
+        Animated.timing(pulseAnim, {
+          toValue: 0.3,
+          duration: 1000,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 1000,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
       ])
     );
     anim.start();
     return () => anim.stop();
   }, []);
 
-  const activeIndex = TIMELINE_STEPS.findIndex((s) => s.active);
-  const progressPercent =
-    activeIndex >= 0 ? ((activeIndex + 0.5) / TIMELINE_STEPS.length) * 100 : 0;
+  const escrowTx = orderEscrows[id as string] || orderEscrows[ORDER.id];
+  const escrowStatus = escrowTx?.status;
+  const escrowReleased = escrowStatus === 'released';
+  const escrowRefunded = escrowStatus === 'refunded' || escrowStatus === 'partial_released';
 
-  const getPaymentStatusText = () => {
+  const timelineSteps = getTimelineSteps(ORDER.status, ORDER.fulfillment);
+  const activeIndex = timelineSteps.findIndex((s) => s.active);
+  const progressPercent =
+    ORDER.status === 'completed'
+      ? 100
+      : activeIndex >= 0
+        ? ((activeIndex + 0.5) / timelineSteps.length) * 100
+        : 0;
+
+  const getEscrowHeaderTitle = () => {
+    if (escrowRefunded) return 'Escrow Refunded';
+    if (escrowReleased) return 'Escrow Released';
+    return 'Funds in Escrow';
+  };
+
+  const getEscrowStatusText = () => {
+    if (escrowStatus === 'released') return 'Escrow released — shop credited.';
+    if (escrowStatus === 'refunded') return 'Order refunded in full. Escrow settled.';
+    if (escrowStatus === 'partial_released') return 'Partial refund issued. Remaining funds held.';
+    if (escrowStatus === 'held')
+      return 'Payment held in escrow. Released when the order is picked up or delivered.';
     switch (ORDER.status) {
       case 'payment_authorized':
         return 'Payment held in escrow. Waiting for pickup.';
       case 'qr_generated':
         return 'QR code sent to Tasker/Driver. Waiting for scan.';
       case 'pickup_confirmed':
-        return 'QR scanned. Shop credited with $95.00.';
+        return 'QR scanned. Shop credited.';
       case 'in_transit':
         return 'Order in transit. Tasker/Driver paid separately by platform.';
       case 'dropoff_confirmed':
@@ -342,7 +479,7 @@ export default function OrderTrackingScreen() {
               </View>
               <View style={s.statusBadge}>
                 <View style={s.statusDot} />
-                <Text style={s.statusText}>In Transit</Text>
+                <Text style={s.statusText}>{STATUS_LABEL[ORDER.status] ?? 'Processing'}</Text>
               </View>
             </View>
             <View style={s.cardDivider} />
@@ -366,24 +503,41 @@ export default function OrderTrackingScreen() {
           <Text style={s.sectionTitle}>Payment Status</Text>
           <View style={s.card}>
             <View style={s.escrowHeader}>
-              <Icon name="shield-checkmark" size={18} color={Colors.success} />
-              <Text style={s.escrowHeaderTitle}>Funds in Escrow</Text>
+              <Icon
+                name={escrowRefunded ? 'refresh-circle' : 'shield-checkmark'}
+                size={18}
+                color={
+                  escrowRefunded ? Colors.warning : escrowReleased ? Colors.success : Colors.success
+                }
+              />
+              <Text
+                style={[
+                  s.escrowHeaderTitle,
+                  { color: escrowRefunded ? Colors.warning : Colors.success },
+                ]}
+              >
+                {getEscrowHeaderTitle()}
+              </Text>
             </View>
-            <Text style={s.escrowStatusText}>{getPaymentStatusText()}</Text>
+            <Text style={s.escrowStatusText}>{getEscrowStatusText()}</Text>
             <View style={s.cardDivider} />
             <View style={s.escrowRow}>
               <View style={s.escrowLeft}>
                 <View style={[s.escrowDot, { backgroundColor: Colors.primary }]} />
                 <Text style={s.escrowLabel}>You Paid</Text>
               </View>
-              <Text style={s.escrowValue}>${ORDER.escrow.total.toFixed(2)}</Text>
+              <Text style={s.escrowValue}>
+                ${((escrowTx?.totalAmount ?? ORDER.escrow.total) as number).toFixed(2)}
+              </Text>
             </View>
             <View style={s.escrowRow}>
               <View style={s.escrowLeft}>
                 <View style={[s.escrowDot, { backgroundColor: Colors.success }]} />
                 <Text style={s.escrowLabel}>Shop Credited</Text>
               </View>
-              <Text style={s.escrowValue}>${ORDER.escrow.shopSubtotal.toFixed(2)}</Text>
+              <Text style={s.escrowValue}>
+                ${(escrowTx?.payeeIds?.[0]?.amount ?? ORDER.escrow.shopSubtotal).toFixed(2)}
+              </Text>
             </View>
             <View style={s.escrowRow}>
               <View style={s.escrowLeft}>
@@ -397,7 +551,9 @@ export default function OrderTrackingScreen() {
                 <View style={[s.escrowDot, { backgroundColor: Colors.textTertiary }]} />
                 <Text style={s.escrowLabel}>Commission</Text>
               </View>
-              <Text style={s.escrowValue}>${ORDER.escrow.commission.toFixed(2)}</Text>
+              <Text style={s.escrowValue}>
+                ${((escrowTx?.platformFee ?? ORDER.escrow.commission) as number).toFixed(2)}
+              </Text>
             </View>
             <View style={s.escrowNote}>
               <Icon name="information-circle" size={14} color={Colors.textTertiary} />
@@ -405,12 +561,28 @@ export default function OrderTrackingScreen() {
             </View>
           </View>
 
+          {escrowRefunded && (
+            <View style={[s.card, s.refundCard]}>
+              <View style={s.escrowHeader}>
+                <Icon name="refresh-circle" size={18} color={Colors.warning} />
+                <Text style={[s.escrowHeaderTitle, { color: Colors.warning }]}>
+                  Money Back Guarantee
+                </Text>
+              </View>
+              <Text style={s.escrowStatusText}>
+                {escrowStatus === 'refunded'
+                  ? 'Your payment was refunded in full to your wallet.'
+                  : 'A partial refund was issued. The rest stays in escrow until the order completes.'}
+              </Text>
+            </View>
+          )}
+
           <Text style={s.sectionTitle}>Order Lifecycle</Text>
           <View style={s.card}>
-            {TIMELINE_STEPS.map((step, index) => {
+            {timelineSteps.map((step, index) => {
               const isCompleted = step.completed;
               const isActive = step.active;
-              const isLast = index === TIMELINE_STEPS.length - 1;
+              const isLast = index === timelineSteps.length - 1;
               const labelColor = isCompleted || isActive ? Colors.textPrimary : Colors.textTertiary;
 
               return (
@@ -664,7 +836,14 @@ export default function OrderTrackingScreen() {
               onPress={() =>
                 Alert.alert('Cancel Order', 'Are you sure you want to cancel this order?', [
                   { text: 'Keep Order', style: 'cancel' },
-                  { text: 'Cancel Order', style: 'destructive' },
+                  {
+                    text: 'Cancel Order',
+                    style: 'destructive',
+                    onPress: () => {
+                      cancelOrder((id as string) || ORDER.id);
+                      safeBack();
+                    },
+                  },
                 ])
               }
             >
@@ -834,6 +1013,11 @@ const s = StyleSheet.create({
     color: Colors.textTertiary,
     flex: 1,
     lineHeight: 18,
+  },
+
+  refundCard: {
+    borderWidth: 1,
+    borderColor: Colors.warningMuted,
   },
 
   timelineStep: {

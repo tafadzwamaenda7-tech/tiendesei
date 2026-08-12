@@ -18,28 +18,29 @@ import { Spacing, BorderRadius, Shadow } from '../../src/theme/spacing';
 import { Icon } from '../../src/components/Icon';
 import { SkeletonLoader, SkeletonCard } from '../../src/components/SkeletonLoader';
 import { useApp } from '../../src/store/AppContext';
-import {
-  calculatePrepTime,
-  getOrderComplexity,
-  shouldDispatchDriver,
-  calculateDriverDispatchTime,
-} from '../../src/services/predictivePrep';
+import { calculatePrepTime, getOrderComplexity } from '../../src/services/predictivePrep';
+import { USE_NATIVE_DRIVER } from '../../src/utils/animations';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
-const ORDER_FALLBACK = {
-  id: '#1046',
-  dishName: 'Grilled Chicken Bowl',
-  restaurant: 'Chicken Inn',
-  total: 14.5,
-  riderName: 'Tinashe M.',
-  riderRating: 4.8,
-  riderVehicle: 'Bike',
-  riderPlate: 'DEF 5678',
-  riderPhone: '+263 77 123 4567',
+type OrderStepStatus = 'completed' | 'active' | 'pending';
+
+const STATUS_STEP: Record<string, number> = {
+  pending: 0,
+  processing: 1,
+  in_transit: 2,
+  out_for_delivery: 3,
+  completed: 4,
 };
 
-type OrderStepStatus = 'completed' | 'active' | 'pending';
+const EAT_STAGE_STEP: Record<string, number> = {
+  placed: 0,
+  confirmed: 1,
+  preparing: 1,
+  ready: 2,
+  picked_up: 3,
+  delivered: 4,
+};
 
 function getStepStatus(index: number, activeStep: number): OrderStepStatus {
   if (index < activeStep) return 'completed';
@@ -56,12 +57,28 @@ function MapSimulation({ activeStep }: { activeStep: number }) {
     Animated.loop(
       Animated.parallel([
         Animated.sequence([
-          Animated.timing(riderX, { toValue: 1, duration: 3000, useNativeDriver: true }),
-          Animated.timing(riderX, { toValue: 0, duration: 3000, useNativeDriver: true }),
+          Animated.timing(riderX, {
+            toValue: 1,
+            duration: 3000,
+            useNativeDriver: USE_NATIVE_DRIVER,
+          }),
+          Animated.timing(riderX, {
+            toValue: 0,
+            duration: 3000,
+            useNativeDriver: USE_NATIVE_DRIVER,
+          }),
         ]),
         Animated.sequence([
-          Animated.timing(riderY, { toValue: 1, duration: 4000, useNativeDriver: true }),
-          Animated.timing(riderY, { toValue: 0, duration: 4000, useNativeDriver: true }),
+          Animated.timing(riderY, {
+            toValue: 1,
+            duration: 4000,
+            useNativeDriver: USE_NATIVE_DRIVER,
+          }),
+          Animated.timing(riderY, {
+            toValue: 0,
+            duration: 4000,
+            useNativeDriver: USE_NATIVE_DRIVER,
+          }),
         ]),
       ])
     ).start();
@@ -137,25 +154,36 @@ export default function OrderLiveScreen() {
 
   const router = useRouter();
   const safeBack = useSafeBack();
-  const { currentOrder } = useApp();
+  const { currentOrder, orderHistory, cancelOrder, setHotBagVerified, orderEscrows } = useApp();
 
-  const ORDER = currentOrder
-    ? {
-        id: currentOrder.id,
-        dishName: currentOrder.items[0]?.name || 'Your Order',
-        restaurant: currentOrder.items[0]?.vendor || 'Tiendesei',
-        total: currentOrder.total,
-        riderName: 'Tinashe M.',
-        riderRating: 4.8,
-        riderVehicle: 'Bike',
-        riderPlate: 'DEF 5678',
-        riderPhone: '+263 77 123 4567',
-      }
-    : ORDER_FALLBACK;
+  const orderEntry = currentOrder ? orderHistory.find((o) => o.id === currentOrder.id) : undefined;
+  const status = orderEntry?.status ?? 'pending';
+  const eatStage = orderEntry?.eatStage;
+  const activeStep = eatStage ? (EAT_STAGE_STEP[eatStage] ?? 0) : (STATUS_STEP[status] ?? 0);
+  const escrowTx = currentOrder ? orderEscrows[currentOrder.id] : undefined;
+  const riderAssigned =
+    status === 'in_transit' || status === 'out_for_delivery' || status === 'completed';
+  const isTerminal = status === 'completed' || status === 'canceled' || status === 'disputed';
+
+  const needsHotBagCheck =
+    !!eatStage &&
+    (eatStage === 'picked_up' || eatStage === 'delivered') &&
+    orderEntry?.hotBagVerified === undefined &&
+    orderEntry?.status !== 'disputed';
+
+  const ORDER = {
+    id: currentOrder?.id ?? '—',
+    dishName: currentOrder?.items[0]?.name ?? 'Your Order',
+    restaurant: currentOrder?.items[0]?.vendor ?? 'Tiendesei',
+    total: currentOrder?.total ?? 0,
+    riderName: 'Tinashe M.',
+    riderRating: 4.8,
+    riderVehicle: 'Bike',
+    riderPlate: 'DEF 5678',
+    riderPhone: '+263 77 123 4567',
+  };
 
   const [elapsedSec, setElapsedSec] = useState(0);
-  const [activeStep, setActiveStep] = useState(0);
-  const [riderAssigned, setRiderAssigned] = useState(false);
   const [pulseDot] = useState(new Animated.Value(1));
 
   const kitchenLoad = useMemo(
@@ -169,10 +197,6 @@ export default function OrderLiveScreen() {
     () => calculatePrepTime(basePrepTime, orderComplexity, kitchenLoad, elapsedSec / 60),
     [elapsedSec, orderComplexity, kitchenLoad, basePrepTime]
   );
-
-  const driverTiming = useMemo(() => calculateDriverDispatchTime(prediction, 6), [prediction]);
-
-  const dispatchDecision = useMemo(() => shouldDispatchDriver(prediction, 6), [prediction]);
 
   const STEPS = useMemo(
     () => [
@@ -191,10 +215,7 @@ export default function OrderLiveScreen() {
       {
         key: 'ready',
         label: 'Ready for Pickup',
-        description: dispatchDecision.dispatch
-          ? 'Rider dispatched'
-          : 'Waiting for rider to collect',
-        riderAssigned: true,
+        description: riderAssigned ? 'Rider dispatched' : 'Waiting for restaurant to confirm',
       },
       {
         key: 'en_route',
@@ -204,14 +225,22 @@ export default function OrderLiveScreen() {
       },
       { key: 'delivered', label: 'Delivered', description: 'Enjoy your meal!' },
     ],
-    [prediction, dispatchDecision, orderComplexity]
+    [prediction, orderComplexity, riderAssigned]
   );
 
   useEffect(() => {
     Animated.loop(
       Animated.sequence([
-        Animated.timing(pulseDot, { toValue: 0.4, duration: 1000, useNativeDriver: true }),
-        Animated.timing(pulseDot, { toValue: 1, duration: 1000, useNativeDriver: true }),
+        Animated.timing(pulseDot, {
+          toValue: 0.4,
+          duration: 1000,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+        Animated.timing(pulseDot, {
+          toValue: 1,
+          duration: 1000,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
       ])
     ).start();
   }, []);
@@ -223,26 +252,6 @@ export default function OrderLiveScreen() {
     return () => clearInterval(timer);
   }, []);
 
-  useEffect(() => {
-    if (dispatchDecision.dispatch && activeStep === 1) {
-      setActiveStep(2);
-      setRiderAssigned(true);
-    }
-    if (prediction.percentComplete >= 95 && activeStep === 2) {
-      setActiveStep(3);
-    }
-    if (prediction.percentComplete >= 100 && activeStep === 3) {
-      setActiveStep(4);
-    }
-  }, [dispatchDecision.dispatch, prediction.percentComplete, activeStep]);
-
-  useEffect(() => {
-    const step2Time = driverTiming.dispatchAt * 60;
-    if (elapsedSec >= step2Time && activeStep === 0) {
-      setActiveStep(1);
-    }
-  }, [elapsedSec, driverTiming.dispatchAt, activeStep]);
-
   const formatCountdown = (secs: number) => {
     const m = Math.floor(secs / 60);
     const s = secs % 60;
@@ -250,14 +259,29 @@ export default function OrderLiveScreen() {
   };
 
   const remainingSec = Math.max(0, Math.ceil(prediction.remainingTime * 60 - elapsedSec));
-  const progressPercent = Math.min(100, Math.round(prediction.percentComplete));
+  const progressPercent =
+    status === 'completed'
+      ? 100
+      : status === 'canceled' || status === 'disputed'
+        ? 0
+        : Math.min(100, Math.round(prediction.percentComplete));
 
   const handleCancelOrder = useCallback(() => {
+    if (!currentOrder) {
+      safeBack('/eat');
+      return;
+    }
+    cancelOrder(currentOrder.id);
     safeBack('/eat');
-  }, [safeBack]);
+  }, [currentOrder, cancelOrder, safeBack]);
 
   const handleCallRider = () => {
     Linking.openURL(`tel:${ORDER.riderPhone}`);
+  };
+
+  const handleHotBagVerified = (verified: boolean) => {
+    if (!currentOrder) return;
+    setHotBagVerified(currentOrder.id, verified);
   };
 
   if (loading) {
@@ -273,6 +297,45 @@ export default function OrderLiveScreen() {
               <SkeletonCard />
             </View>
           ))}
+        </View>
+      </View>
+    );
+  }
+
+  if (!currentOrder || !orderEntry) {
+    return (
+      <View style={styles.container}>
+        <View style={styles.header}>
+          <TouchableOpacity style={styles.backButton} onPress={() => safeBack('/eat')}>
+            <Icon name="chevron-back" size={20} color={Colors.textPrimary} />
+          </TouchableOpacity>
+          <View style={styles.headerTitleRow}>
+            <Text style={styles.headerTitle}>Order Live</Text>
+          </View>
+          <View style={styles.headerSpacer} />
+        </View>
+        <View
+          style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: Spacing.l }}
+        >
+          <Icon name="search-outline" size={48} color={Colors.textTertiary} />
+          <Text style={[Typography.headline, { color: Colors.textPrimary, marginTop: Spacing.m }]}>
+            No active order
+          </Text>
+          <Text
+            style={[
+              Typography.caption1,
+              { color: Colors.textTertiary, textAlign: 'center', marginTop: Spacing.xs },
+            ]}
+          >
+            Place an order to see live tracking.
+          </Text>
+          <TouchableOpacity
+            style={styles.emptyBtn}
+            activeOpacity={0.7}
+            onPress={() => safeBack('/eat')}
+          >
+            <Text style={styles.emptyBtnText}>Browse Restaurants</Text>
+          </TouchableOpacity>
         </View>
       </View>
     );
@@ -304,8 +367,26 @@ export default function OrderLiveScreen() {
               <Icon name="time-outline" size={24} color={Colors.white} />
             </View>
             <View style={styles.etaInfo}>
-              <Text style={styles.etaLabel}>Arriving in</Text>
-              <Text style={styles.etaTime}>{formatCountdown(remainingSec)}</Text>
+              <Text style={styles.etaLabel}>
+                {status === 'completed'
+                  ? 'Order'
+                  : status === 'canceled'
+                    ? 'Order'
+                    : status === 'disputed'
+                      ? 'Order'
+                      : currentOrder.fulfillmentMode === 'pickup'
+                        ? 'Ready in'
+                        : 'Arriving in'}
+              </Text>
+              <Text style={styles.etaTime}>
+                {status === 'completed'
+                  ? 'Delivered'
+                  : status === 'canceled'
+                    ? 'Canceled'
+                    : status === 'disputed'
+                      ? 'Disputed'
+                      : formatCountdown(remainingSec)}
+              </Text>
             </View>
             <View style={styles.etaStatusWrap}>
               <Text style={styles.etaStatusBadge}>{ORDER.id}</Text>
@@ -337,6 +418,25 @@ export default function OrderLiveScreen() {
             <Text style={styles.currentStatusTime}>{STEPS[activeStep].eta}</Text>
           )}
         </View>
+
+        {orderEntry?.prepDelayed && eatStage === 'preparing' && (
+          <View style={styles.prepDelayBanner}>
+            <Icon name="warning" size={18} color={Colors.error} />
+            <Text style={styles.prepDelayText}>
+              Kitchen is running late on your order — it will be ready shortly.
+            </Text>
+          </View>
+        )}
+
+        {orderEntry?.refundAmount != null && (
+          <View style={styles.refundBanner}>
+            <Icon name="refresh-circle" size={18} color={Colors.success} />
+            <Text style={styles.refundBannerText}>
+              {orderEntry.refundReason}: ${orderEntry.refundAmount.toFixed(2)} auto-refunded to your
+              wallet.
+            </Text>
+          </View>
+        )}
 
         <View style={styles.riderCard}>
           <View style={styles.riderHeader}>
@@ -374,7 +474,11 @@ export default function OrderLiveScreen() {
                   <Icon name="call-outline" size={18} color={Colors.white} />
                   <Text style={styles.riderCallText}>Call</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.riderChatBtn} activeOpacity={0.7}>
+                <TouchableOpacity
+                  style={styles.riderChatBtn}
+                  activeOpacity={0.7}
+                  onPress={() => router.push(`/chat/order_${currentOrder.id}` as any)}
+                >
                   <Icon name="chatbubble-outline" size={18} color={SemanticColors.eat} />
                   <Text style={styles.riderChatText}>Chat</Text>
                 </TouchableOpacity>
@@ -389,6 +493,60 @@ export default function OrderLiveScreen() {
             </View>
           )}
         </View>
+
+        {needsHotBagCheck && (
+          <View style={styles.hotBagCard}>
+            <View style={styles.hotBagHeader}>
+              <Icon name="shield-checkmark-outline" size={18} color={SemanticColors.eat} />
+              <Text style={styles.hotBagTitle}>Was your food delivered warm?</Text>
+            </View>
+            <Text style={styles.hotBagDesc}>
+              Confirm hot-bag quality. If you mark it cold, we auto-refund 30% of your order.
+            </Text>
+            <View style={styles.hotBagActions}>
+              <TouchableOpacity
+                style={styles.hotBagYesBtn}
+                activeOpacity={0.7}
+                onPress={() => handleHotBagVerified(true)}
+              >
+                <Icon name="checkmark-circle" size={16} color={Colors.white} />
+                <Text style={styles.hotBagYesText}>Warm — verified</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.hotBagNoBtn}
+                activeOpacity={0.7}
+                onPress={() => handleHotBagVerified(false)}
+              >
+                <Icon name="close-circle" size={16} color={Colors.error} />
+                <Text style={styles.hotBagNoText}>Cold / no hot-bag</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
+        {escrowTx && (
+          <View style={styles.escrowCard}>
+            <View style={styles.escrowHeader}>
+              <Icon
+                name="shield-checkmark-outline"
+                size={18}
+                color={escrowTx.status === 'held' ? Colors.primary : Colors.success}
+              />
+              <View style={styles.escrowInfo}>
+                <Text style={styles.escrowTitle}>Payment {escrowTx.status}</Text>
+                <Text style={styles.escrowSubtitle}>
+                  {escrowTx.status === 'held'
+                    ? `$${escrowTx.totalAmount.toFixed(2)} held — released on ${
+                        currentOrder?.fulfillmentMode === 'pickup' ? 'collection' : 'delivery'
+                      }`
+                    : `$${escrowTx.totalAmount.toFixed(2)} · fee $${escrowTx.platformFee.toFixed(
+                        2
+                      )}`}
+                </Text>
+              </View>
+            </View>
+          </View>
+        )}
 
         <View style={styles.stepperCard}>
           <Text style={styles.stepperTitle}>Order Progress</Text>
@@ -446,7 +604,7 @@ export default function OrderLiveScreen() {
           })}
         </View>
 
-        {activeStep < 3 && (
+        {!isTerminal && (
           <TouchableOpacity
             style={styles.cancelBtn}
             onPress={handleCancelOrder}
@@ -832,4 +990,108 @@ const styles = StyleSheet.create({
     borderColor: Colors.errorMuted,
   },
   cancelBtnText: { ...Typography.subhead, fontWeight: '600', color: Colors.error },
+
+  prepDelayBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.s,
+    backgroundColor: Colors.errorLight,
+    borderRadius: BorderRadius.m,
+    padding: Spacing.m,
+    marginBottom: Spacing.m,
+    borderWidth: 1,
+    borderColor: Colors.errorMuted,
+  },
+  prepDelayText: {
+    ...Typography.caption1,
+    color: Colors.textSecondary,
+    flex: 1,
+    fontWeight: '600',
+  },
+
+  refundBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.s,
+    backgroundColor: Colors.successLight,
+    borderRadius: BorderRadius.m,
+    padding: Spacing.m,
+    marginBottom: Spacing.m,
+  },
+  refundBannerText: {
+    ...Typography.caption1,
+    color: Colors.textSecondary,
+    flex: 1,
+    fontWeight: '600',
+  },
+
+  hotBagCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.m,
+    padding: Spacing.m,
+    marginBottom: Spacing.m,
+    borderWidth: 1,
+    borderColor: SemanticColors.eat,
+    ...Shadow.xs,
+  },
+  hotBagHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.s,
+    marginBottom: Spacing.xs,
+  },
+  hotBagTitle: { ...Typography.subhead, fontWeight: '700', color: Colors.textPrimary, flex: 1 },
+  hotBagDesc: { ...Typography.caption1, color: Colors.textTertiary, marginBottom: Spacing.m },
+  hotBagActions: { flexDirection: 'row', gap: Spacing.s },
+  hotBagYesBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.xs,
+    backgroundColor: SemanticColors.eat,
+    borderRadius: BorderRadius.m,
+    paddingVertical: Spacing.s,
+    minHeight: 44,
+  },
+  hotBagYesText: { ...Typography.subhead, fontWeight: '600', color: Colors.white },
+  hotBagNoBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.xs,
+    backgroundColor: Colors.errorLight,
+    borderRadius: BorderRadius.m,
+    paddingVertical: Spacing.s,
+    minHeight: 44,
+    borderWidth: 1,
+    borderColor: Colors.errorMuted,
+  },
+  hotBagNoText: { ...Typography.subhead, fontWeight: '600', color: Colors.error },
+
+  escrowCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.m,
+    padding: Spacing.m,
+    marginBottom: Spacing.m,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  escrowHeader: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s },
+  escrowInfo: { flex: 1 },
+  escrowTitle: { ...Typography.subhead, fontWeight: '700', color: Colors.textPrimary },
+  escrowSubtitle: { ...Typography.caption1, color: Colors.textTertiary, marginTop: Spacing.xxxs },
+
+  emptyBtn: {
+    marginTop: Spacing.l,
+    backgroundColor: SemanticColors.eat,
+    borderRadius: BorderRadius.m,
+    paddingVertical: Spacing.m,
+    paddingHorizontal: Spacing.xl,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyBtnText: { ...Typography.subhead, fontWeight: '600', color: Colors.white },
 });

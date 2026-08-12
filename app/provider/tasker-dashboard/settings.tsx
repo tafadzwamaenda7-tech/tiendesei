@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -8,27 +8,45 @@ import {
   SafeAreaView,
   Switch,
 } from 'react-native';
-import { useRouter } from 'expo-router';
 import { useSafeBack } from '../../../src/utils/navigation';
 import { Colors, SemanticColors } from '../../../src/theme/colors';
 import { Typography } from '../../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../../src/theme/spacing';
 import { Icon } from '../../../src/components/Icon';
+import { useApp } from '../../../src/store/AppContext';
 
 const SKILLS = ['Delivery', 'Shopping', 'Assembly', 'Cleaning', 'Moving', 'Tech Support'];
 
+const TASKER_ID = 'tsk_001';
+
 export default function TaskerSettingsScreen() {
-  const router = useRouter();
   const safeBack = useSafeBack();
+  const { addTaskerAvailability } = useApp();
   const [available, setAvailable] = useState(true);
   const [autoBid, setAutoBid] = useState(false);
   const [notifications, setNotifications] = useState(true);
   const [selectedSkills, setSelectedSkills] = useState<string[]>(['Delivery', 'Shopping']);
 
+  const persistAvailability = useCallback(
+    (skills: string[]) => {
+      addTaskerAvailability({
+        id: `AVAIL-${Date.now()}`,
+        taskerId: TASKER_ID,
+        days: [1, 2, 3, 4, 5, 6],
+        startTime: '09:00',
+        endTime: '18:00',
+        categories: skills,
+      });
+    },
+    [addTaskerAvailability]
+  );
+
   const toggleSkill = (skill: string) => {
-    setSelectedSkills((prev) =>
-      prev.includes(skill) ? prev.filter((s) => s !== skill) : [...prev, skill]
-    );
+    setSelectedSkills((prev) => {
+      const next = prev.includes(skill) ? prev.filter((s) => s !== skill) : [...prev, skill];
+      persistAvailability(next);
+      return next;
+    });
   };
 
   return (
@@ -50,7 +68,10 @@ export default function TaskerSettingsScreen() {
             icon="power"
             label="Available for tasks"
             value={available}
-            onChange={setAvailable}
+            onChange={(v) => {
+              setAvailable(v);
+              persistAvailability(selectedSkills);
+            }}
           />
           <ToggleRow
             icon="flash"

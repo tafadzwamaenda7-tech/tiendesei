@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 import { useSafeBack } from '../../../src/utils/navigation';
 import { Colors } from '../../../src/theme/colors';
 import { Typography } from '../../../src/theme/typography';
@@ -17,6 +18,7 @@ type Phase = 'intro' | 'waiting' | 'ready' | 'result' | 'blocked';
 
 export default function SobrietyCheckScreen() {
   const safeBack = useSafeBack();
+  const router = useRouter();
   const { initiateSobrietyCheck, completeSobrietyCheck } = useApp();
 
   const [phase, setPhase] = useState<Phase>('intro');
@@ -163,7 +165,7 @@ export default function SobrietyCheckScreen() {
         <Button
           title="Contact Support"
           variant="outline"
-          onPress={() => {}}
+          onPress={() => router.push('/support')}
           leftIcon={<Icon name="headset" size={18} color={Colors.primary} />}
           style={{ marginTop: Spacing.l }}
         />

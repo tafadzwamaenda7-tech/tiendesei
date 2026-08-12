@@ -9,11 +9,12 @@ import { Icon } from '../../../src/components/Icon';
 import { SkeletonLoader, SkeletonCard } from '../../../src/components/SkeletonLoader';
 import { Toast } from '../../../src/components/Toast';
 import { useSafeBack } from '../../../src/utils/navigation';
-import { mockTasks } from '../../../src/data/mockData';
 import { useApp } from '../../../src/store/AppContext';
 import { RoleSwitcher } from '../../../src/components/RoleSwitcher';
 
 const FILTERS = ['All', 'Nearby', 'High Paying', 'Quick Tasks'];
+
+const TASKER_ID = 'tsk_001';
 
 const CATEGORY_ICON_MAP: Record<
   string,
@@ -45,12 +46,14 @@ function getCategoryIcon(category: string) {
 
 function formatSchedule(schedule: string): string {
   const d = new Date(schedule);
+  if (Number.isNaN(d.getTime())) return schedule;
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
 export default function AvailableTasksScreen() {
   const router = useRouter();
   const safeBack = useSafeBack();
+  const { errandsTasks, acceptErrandsTask, declineErrandsTask, addTaskerAvailability } = useApp();
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -92,8 +95,10 @@ export default function AvailableTasksScreen() {
     );
   }
 
-  const postedTasks = mockTasks.filter((t) => t.status === 'posted');
-  const activeTasks = mockTasks.filter((t) => t.status !== 'posted');
+  const postedTasks = errandsTasks.filter((t) => t.status === 'posted');
+  const activeTasks = errandsTasks.filter(
+    (t) => t.status !== 'posted' && t.status !== 'completed' && t.status !== 'cancelled'
+  );
 
   const showToast = (message: string) => {
     setToastMessage(message);
@@ -135,7 +140,17 @@ export default function AvailableTasksScreen() {
             </View>
             <Switch
               value={isOnline}
-              onValueChange={setIsOnline}
+              onValueChange={(value) => {
+                setIsOnline(value);
+                addTaskerAvailability({
+                  id: `AVAIL-${Date.now()}`,
+                  taskerId: TASKER_ID,
+                  days: [1, 2, 3, 4, 5],
+                  startTime: '09:00',
+                  endTime: '18:00',
+                  categories: [],
+                });
+              }}
               trackColor={{ false: Colors.border, true: SemanticColors.errandsMuted }}
               thumbColor={isOnline ? SemanticColors.errands : Colors.textMuted}
               ios_backgroundColor={Colors.border}
@@ -223,12 +238,22 @@ export default function AvailableTasksScreen() {
                 </View>
 
                 <View style={s.taskActions}>
-                  <TouchableOpacity style={s.declineButton} onPress={() => {}} activeOpacity={0.7}>
+                  <TouchableOpacity
+                    style={s.declineButton}
+                    onPress={() => {
+                      declineErrandsTask(task.id);
+                      showToast('You passed on this task');
+                    }}
+                    activeOpacity={0.7}
+                  >
                     <Text style={s.declineText}>Decline</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={s.acceptButton}
-                    onPress={() => showToast('Task accepted!')}
+                    onPress={() => {
+                      acceptErrandsTask(task.id, TASKER_ID, 'Sarah T.', 4.9);
+                      showToast('Task accepted!');
+                    }}
                     activeOpacity={0.7}
                   >
                     <Text style={s.acceptText}>Accept</Text>

@@ -55,10 +55,20 @@ export function StatusBadge({ status, size = 'small' }: StatusBadgeProps) {
     if (['completed', 'delivered', 'paid', 'active', 'approved', 'success'].includes(s)) {
       return { bg: Colors.successLight, text: Colors.success };
     }
-    if (['pending', 'processing', 'in transit', 'en route', 'preparing', 'posted'].includes(s)) {
+    if (
+      [
+        'pending',
+        'processing',
+        'in transit',
+        'en route',
+        'preparing',
+        'posted',
+        'out for delivery',
+      ].includes(s)
+    ) {
       return { bg: Colors.warningLight, text: Colors.warning };
     }
-    if (['cancelled', 'overdue', 'failed', 'rejected', 'disputed'].includes(s)) {
+    if (['cancelled', 'canceled', 'overdue', 'failed', 'rejected', 'disputed'].includes(s)) {
       return { bg: Colors.errorLight, text: Colors.error };
     }
     if (['ready', 'confirmed', 'accepted'].includes(s)) {

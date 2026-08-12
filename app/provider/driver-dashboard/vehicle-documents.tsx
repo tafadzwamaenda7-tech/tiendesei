@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -11,6 +11,7 @@ import { Button } from '../../../src/components/Button';
 import { StatusBadge } from '../../../src/components/Badge';
 import { SkeletonLoader, SkeletonCard } from '../../../src/components/SkeletonLoader';
 import { useApp } from '../../../src/store/AppContext';
+import { Toast } from '../../../src/components/Toast';
 import { VerificationStatus } from '../../../src/types';
 
 const DOC_ROWS: {
@@ -56,11 +57,35 @@ export default function VehicleDocumentsScreen() {
   const { driverVerification } = useApp();
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState('');
+  const [toastVisible, setToastVisible] = useState(false);
+  const [toastType, setToastType] = useState<'success' | 'error' | 'info'>('success');
+  const uploadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
+    setToastType(type);
+    setToastMessage(message);
+    setToastVisible(true);
+  };
 
   useEffect(() => {
     const timer = setTimeout(() => setLoading(false), 600);
     return () => clearTimeout(timer);
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (uploadTimer.current) clearTimeout(uploadTimer.current);
+    };
+  }, []);
+
+  const handleReupload = () => {
+    setUploading('all');
+    uploadTimer.current = setTimeout(() => {
+      setUploading(null);
+      showToast('Documents re-submitted for review', 'success');
+    }, 1400);
+  };
 
   if (loading) {
     return (
@@ -80,6 +105,12 @@ export default function VehicleDocumentsScreen() {
 
   return (
     <SafeAreaView style={s.safe} edges={['top']}>
+      <Toast
+        message={toastMessage}
+        visible={toastVisible}
+        onHide={() => setToastVisible(false)}
+        type={toastType}
+      />
       <View style={s.container}>
         <View style={s.header}>
           <TouchableOpacity
@@ -162,10 +193,22 @@ export default function VehicleDocumentsScreen() {
 
           <View style={s.section}>
             <Button
-              title="Re-upload Documents"
+              title={uploading ? 'Uploading…' : 'Re-upload Documents'}
               variant="secondary"
-              onPress={() => setUploading('all')}
-              leftIcon={<Icon name="cloud-upload" size={18} color={Colors.primary} />}
+              onPress={handleReupload}
+              disabled={!!uploading}
+              leftIcon={
+                uploading ? (
+                  <Icon
+                    name="hourglass"
+                    size={18}
+                    color={Colors.primary}
+                    family="material-community"
+                  />
+                ) : (
+                  <Icon name="cloud-upload" size={18} color={Colors.primary} />
+                )
+              }
             />
             <Button
               title="Submit for Re-verification"

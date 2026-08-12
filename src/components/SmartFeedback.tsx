@@ -4,6 +4,7 @@ import Colors from '../theme/colors';
 import { Typography } from '../theme/typography';
 import { Spacing, BorderRadius } from '../theme/spacing';
 import { Icon } from './Icon';
+import { USE_NATIVE_DRIVER } from '../../src/utils/animations';
 
 export type FeedbackType = 'success' | 'error' | 'warning' | 'info' | 'offline';
 
@@ -33,13 +34,21 @@ export const SmartFeedback: React.FC<SmartFeedbackProps> = ({
   const [isVisible, setIsVisible] = useState(visible);
   const fadeAnim = useState(new Animated.Value(0))[0];
 
+  const hide = () => {
+    Animated.timing(fadeAnim, {
+      toValue: 0,
+      duration: 200,
+      useNativeDriver: USE_NATIVE_DRIVER,
+    }).start(() => setIsVisible(false));
+  };
+
   useEffect(() => {
     if (visible) {
       setIsVisible(true);
       Animated.timing(fadeAnim, {
         toValue: 1,
         duration: 300,
-        useNativeDriver: true,
+        useNativeDriver: USE_NATIVE_DRIVER,
       }).start();
 
       if (autoHide && type !== 'error') {
@@ -53,14 +62,6 @@ export const SmartFeedback: React.FC<SmartFeedbackProps> = ({
     }
   }, [visible]);
 
-  const hide = () => {
-    Animated.timing(fadeAnim, {
-      toValue: 0,
-      duration: 200,
-      useNativeDriver: true,
-    }).start(() => setIsVisible(false));
-  };
-
   if (!isVisible) return null;
 
   const config = {
@@ -68,7 +69,7 @@ export const SmartFeedback: React.FC<SmartFeedbackProps> = ({
     error: { icon: 'alert-circle', color: Colors.error, bg: Colors.errorLight },
     warning: { icon: 'warning', color: Colors.warning, bg: Colors.warningLight },
     info: { icon: 'information-circle', color: Colors.info, bg: Colors.infoLight },
-    offline: { icon: 'wifi-off', color: Colors.textTertiary, bg: Colors.backgroundSecondary },
+    offline: { icon: 'wifi-off', color: Colors.textTertiary, bg: Colors.background },
   };
 
   const { icon, color, bg } = config[type];
@@ -79,7 +80,7 @@ export const SmartFeedback: React.FC<SmartFeedbackProps> = ({
         <Icon name={icon} size={20} color={color} />
         <Text style={[s.message, { color }]}>{message}</Text>
       </View>
-      
+
       {actionLabel && onAction && (
         <TouchableOpacity onPress={onAction} style={s.actionButton}>
           <Text style={[s.actionText, { color }]}>{actionLabel}</Text>
@@ -101,10 +102,7 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
+    boxShadow: '0px 2px 4px 0px rgba(0,0,0,0.1)',
     elevation: 5,
     zIndex: 9999,
   },
@@ -128,13 +126,3 @@ const s = StyleSheet.create({
     fontWeight: '600',
   },
 });
-
-// Static helper methods
-SmartFeedback.showError = (message: string, actionLabel?: string, onAction?: () => void) => {
-  // In a real app, this would trigger a global toast manager
-  console.log('[Feedback] Error:', message);
-};
-
-SmartFeedback.showSuccess = (message: string) => {
-  console.log('[Feedback] Success:', message);
-};

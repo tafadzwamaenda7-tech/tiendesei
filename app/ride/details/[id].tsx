@@ -15,119 +15,62 @@ import { Typography } from '../../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../../src/theme/spacing';
 import { Icon } from '../../../src/components/Icon';
 import { SkeletonLoader } from '../../../src/components/SkeletonLoader';
+import { useApp } from '../../../src/store/AppContext';
 
-const DETAILS: Record<
-  string,
-  {
-    id: string;
-    status: string;
-    pickup: string;
-    dropoff: string;
-    driver: {
-      name: string;
-      initials: string;
-      rating: number;
-      rides: number;
-      vehicle: string;
-      plate: string;
-      phone: string;
-    };
-    financial: {
-      baseFare: number;
-      distanceKm: number;
-      distanceCost: number;
-      timeMin: number;
-      timeCost: number;
-      surge: number;
-      surgeCost: number;
-      tolls: number;
-      total: number;
-      totalZig: number;
-    };
-    timeline: { event: string; time: string }[];
-    duration: number;
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function initialsFromName(name: string): string {
+  return name
+    .split(' ')
+    .map((p) => p[0])
+    .join('')
+    .toUpperCase()
+    .slice(0, 2);
+}
+
+function buildTimeline(
+  status: 'completed' | 'canceled' | 'disputed',
+  date: string
+): { event: string; time: string }[] {
+  if (status === 'completed') {
+    return [
+      { event: 'Ride requested', time: 'Start' },
+      { event: 'Driver accepted', time: 'Shortly after' },
+      { event: 'Driver arrived', time: 'On time' },
+      { event: 'Ride started', time: 'Departure' },
+      { event: 'Ride completed', time: date },
+    ];
   }
-> = {
-  'RIDE-4829': {
-    id: 'RIDE-4829',
-    status: 'completed',
-    pickup: '123 Main St, Harare',
-    dropoff: 'Robert Mugabe Intl Airport',
-    driver: {
-      name: 'Tinashe M.',
-      initials: 'TM',
-      rating: 4.8,
-      rides: 245,
-      vehicle: 'Toyota Corolla',
-      plate: 'ABC 1234',
-      phone: '0772 123 456',
-    },
-    financial: {
-      baseFare: 5.0,
-      distanceKm: 12,
-      distanceCost: 3.5,
-      timeMin: 15,
-      timeCost: 2.0,
-      surge: 1.2,
-      surgeCost: 1.0,
-      tolls: 0.5,
-      total: 12.5,
-      totalZig: 450,
-    },
-    timeline: [
-      { event: 'Ride requested', time: '8:30 AM' },
-      { event: 'Driver accepted', time: '8:30 AM' },
-      { event: 'Driver arrived', time: '8:35 AM' },
-      { event: 'Ride started', time: '8:36 AM' },
-      { event: 'Ride completed', time: '8:55 AM' },
-    ],
-    duration: 25,
-  },
-};
-
-const DEFAULT_DETAIL = {
-  id: 'RIDE-4828',
-  status: 'completed',
-  pickup: '456 High St, Harare',
-  dropoff: '123 Main St, Harare',
-  driver: {
-    name: 'Tendai R.',
-    initials: 'TR',
-    rating: 4.6,
-    rides: 189,
-    vehicle: 'Honda Fit',
-    plate: 'ABC 5678',
-    phone: '0773 456 789',
-  },
-  financial: {
-    baseFare: 4.0,
-    distanceKm: 8.7,
-    distanceCost: 2.8,
-    timeMin: 12,
-    timeCost: 1.5,
-    surge: 1.0,
-    surgeCost: 0,
-    tolls: 0,
-    total: 8.3,
-    totalZig: 299,
-  },
-  timeline: [
-    { event: 'Ride requested', time: '6:00 PM' },
-    { event: 'Driver accepted', time: '6:01 PM' },
-    { event: 'Driver arrived', time: '6:06 PM' },
-    { event: 'Ride started', time: '6:07 PM' },
-    { event: 'Ride completed', time: '6:25 PM' },
-  ],
-  duration: 18,
-};
+  if (status === 'canceled') {
+    return [
+      { event: 'Ride requested', time: 'Start' },
+      { event: 'Canceled', time: date },
+    ];
+  }
+  return [
+    { event: 'Ride requested', time: 'Start' },
+    { event: 'Driver accepted', time: 'Shortly after' },
+    { event: 'Ride started', time: 'Departure' },
+    { event: 'Disputed', time: date },
+  ];
+}
 
 export default function RideDetailsScreen() {
   const router = useRouter();
   const safeBack = useSafeBack();
   const { id } = useLocalSearchParams<{ id: string }>();
+  const { rideHistory, quickRebook } = useApp();
   const [loading, setLoading] = useState(true);
-  const [favorite, setFavorite] = useState(false);
-  const d = DETAILS[id as string] || { ...DEFAULT_DETAIL, id: id as string };
+
+  const entry = rideHistory.find((r) => r.id === id);
+  const isFavorite = quickRebook.some((r) => r.id === id);
+  const [favorite, setFavorite] = useState(isFavorite);
+
+  useEffect(() => {
+    setFavorite(isFavorite);
+  }, [isFavorite]);
 
   useEffect(() => {
     const timer = setTimeout(() => setLoading(false), 600);
@@ -156,6 +99,54 @@ export default function RideDetailsScreen() {
     );
   }
 
+  if (!entry) {
+    return (
+      <SafeAreaView style={s.safe}>
+        <View style={s.header}>
+          <TouchableOpacity onPress={() => safeBack()} style={s.backBtn}>
+            <Icon name="chevron-back" size={20} color={Colors.textPrimary} />
+          </TouchableOpacity>
+          <View style={s.headerCenter}>
+            <Text style={s.headerTitle}>Ride Details</Text>
+          </View>
+          <View style={s.favBtn} />
+        </View>
+        <View
+          style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: Spacing.l }}
+        >
+          <Icon name="search-outline" size={48} color={Colors.textTertiary} />
+          <Text style={[Typography.headline, { color: Colors.textPrimary, marginTop: Spacing.m }]}>
+            Ride not found
+          </Text>
+          <Text
+            style={[
+              Typography.caption1,
+              { color: Colors.textTertiary, textAlign: 'center', marginTop: Spacing.xs },
+            ]}
+          >
+            We couldn't find ride {id}.
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const total = entry.amount.usd;
+  const baseFare = 2.5;
+  const distanceCost = round2(entry.distance * 0.35);
+  const timeCost = round2(entry.duration * 0.12);
+  const tolls = round2(Math.max(0, total - baseFare - distanceCost - timeCost));
+
+  const driverName = entry.driver ?? 'Not assigned';
+  const driverInitials = entry.driver ? initialsFromName(entry.driver) : '—';
+  const driverVehicle = entry.driverVehicle ?? 'Vehicle not recorded';
+  const driverPlate = entry.driverPlate ?? '';
+  const driverRating = entry.driverRating ?? null;
+  const driverRides = entry.driverRides ?? null;
+  const driverPhone = entry.driverPhone ?? '';
+
+  const timeline = buildTimeline(entry.status, entry.date);
+
   return (
     <SafeAreaView style={s.safe}>
       <View style={s.header}>
@@ -163,16 +154,16 @@ export default function RideDetailsScreen() {
           <Icon name="chevron-back" size={20} color={Colors.textPrimary} />
         </TouchableOpacity>
         <View style={s.headerCenter}>
-          <Text style={s.headerTitle}>{d.id}</Text>
+          <Text style={s.headerTitle}>{entry.id}</Text>
           <View style={s.statusBadge}>
             <View
               style={[
                 s.statusDot,
                 {
                   backgroundColor:
-                    d.status === 'completed'
+                    entry.status === 'completed'
                       ? Colors.success
-                      : d.status === 'canceled'
+                      : entry.status === 'canceled'
                         ? Colors.warning
                         : Colors.error,
                 },
@@ -183,15 +174,15 @@ export default function RideDetailsScreen() {
                 s.statusText,
                 {
                   color:
-                    d.status === 'completed'
+                    entry.status === 'completed'
                       ? Colors.success
-                      : d.status === 'canceled'
+                      : entry.status === 'canceled'
                         ? Colors.warning
                         : Colors.error,
                 },
               ]}
             >
-              {d.status.charAt(0).toUpperCase() + d.status.slice(1)}
+              {entry.status.charAt(0).toUpperCase() + entry.status.slice(1)}
             </Text>
           </View>
         </View>
@@ -227,7 +218,7 @@ export default function RideDetailsScreen() {
           <View style={s.mapStats}>
             <Icon name="time" size={12} color={Colors.white} />
             <Text style={s.mapStatText}>
-              {d.duration} min · {d.financial.distanceKm} km
+              {entry.duration} min · {entry.distance} km
             </Text>
           </View>
         </View>
@@ -241,10 +232,10 @@ export default function RideDetailsScreen() {
             </View>
             <View style={s.routeTextCol}>
               <Text style={s.routeLabel}>Pickup</Text>
-              <Text style={s.routePoint}>{d.pickup}</Text>
+              <Text style={s.routePoint}>{entry.pickup}</Text>
               <View style={{ height: Spacing.m }} />
               <Text style={s.routeLabel}>Drop-off</Text>
-              <Text style={s.routePoint}>{d.dropoff}</Text>
+              <Text style={s.routePoint}>{entry.dropoff}</Text>
             </View>
           </View>
         </View>
@@ -254,34 +245,28 @@ export default function RideDetailsScreen() {
           <View style={s.fareCard}>
             <View style={s.fareRow}>
               <Text style={s.fareLabel}>Base fare</Text>
-              <Text style={s.fareValue}>${d.financial.baseFare.toFixed(2)}</Text>
+              <Text style={s.fareValue}>${baseFare.toFixed(2)}</Text>
             </View>
             <View style={s.fareRow}>
-              <Text style={s.fareLabel}>{d.financial.distanceKm} km</Text>
-              <Text style={s.fareValue}>${d.financial.distanceCost.toFixed(2)}</Text>
+              <Text style={s.fareLabel}>{entry.distance} km</Text>
+              <Text style={s.fareValue}>${distanceCost.toFixed(2)}</Text>
             </View>
             <View style={s.fareRow}>
-              <Text style={s.fareLabel}>{d.financial.timeMin} min</Text>
-              <Text style={s.fareValue}>${d.financial.timeCost.toFixed(2)}</Text>
+              <Text style={s.fareLabel}>{entry.duration} min</Text>
+              <Text style={s.fareValue}>${timeCost.toFixed(2)}</Text>
             </View>
-            {d.financial.surgeCost > 0 && (
+            {tolls > 0 && (
               <View style={s.fareRow}>
-                <Text style={s.fareLabel}>Surge ({d.financial.surge}x)</Text>
-                <Text style={s.fareValue}>${d.financial.surgeCost.toFixed(2)}</Text>
-              </View>
-            )}
-            {d.financial.tolls > 0 && (
-              <View style={s.fareRow}>
-                <Text style={s.fareLabel}>Tolls</Text>
-                <Text style={s.fareValue}>${d.financial.tolls.toFixed(2)}</Text>
+                <Text style={s.fareLabel}>Tolls & fees</Text>
+                <Text style={s.fareValue}>${tolls.toFixed(2)}</Text>
               </View>
             )}
             <View style={s.fareDivider} />
             <View style={s.fareTotalRow}>
               <Text style={s.fareTotalLabel}>Total</Text>
               <View style={s.fareTotalRight}>
-                <Text style={s.fareTotalValue}>${d.financial.total.toFixed(2)}</Text>
-                <Text style={s.fareTotalZig}>ZWG {d.financial.totalZig}</Text>
+                <Text style={s.fareTotalValue}>${total.toFixed(2)}</Text>
+                <Text style={s.fareTotalZig}>ZWG {entry.amount.zig}</Text>
               </View>
             </View>
           </View>
@@ -290,8 +275,8 @@ export default function RideDetailsScreen() {
         <View style={s.section}>
           <Text style={s.sectionTitle}>Timeline</Text>
           <View style={s.timelineCard}>
-            {d.timeline.map((item, i) => {
-              const isLast = i === d.timeline.length - 1;
+            {timeline.map((item, i) => {
+              const isLast = i === timeline.length - 1;
               return (
                 <View key={i} style={[s.timelineItem, !isLast && s.timelineItemActive]}>
                   <View style={s.timelineLeft}>
@@ -321,48 +306,63 @@ export default function RideDetailsScreen() {
           <Text style={s.sectionTitle}>Driver</Text>
           <View style={s.driverCard}>
             <View style={s.driverAvatar}>
-              <Text style={s.driverInitials}>{d.driver.initials}</Text>
+              <Text style={s.driverInitials}>{driverInitials}</Text>
             </View>
             <View style={s.driverInfo}>
-              <Text style={s.driverName}>{d.driver.name}</Text>
-              <Text style={s.driverVehicle}>
-                {d.driver.vehicle} · {d.driver.plate}
-              </Text>
-              <View style={s.driverRating}>
-                <Icon name="star" size={12} color={Colors.star} />
-                <Text style={s.driverRatingText}>
-                  {d.driver.rating} ({d.driver.rides} rides)
-                </Text>
-              </View>
+              <Text style={s.driverName}>{driverName}</Text>
+              {entry.driver ? (
+                <>
+                  <Text style={s.driverVehicle}>
+                    {driverVehicle}
+                    {driverPlate ? ` · ${driverPlate}` : ''}
+                  </Text>
+                  {driverRating != null && (
+                    <View style={s.driverRating}>
+                      <Icon name="star" size={12} color={Colors.star} />
+                      <Text style={s.driverRatingText}>
+                        {driverRating} ({driverRides ?? 0} rides)
+                      </Text>
+                    </View>
+                  )}
+                </>
+              ) : (
+                <Text style={s.driverVehicle}>No driver was assigned.</Text>
+              )}
             </View>
           </View>
-          <View style={s.driverActions}>
-            <TouchableOpacity
-              style={s.driverActionBtn}
-              activeOpacity={0.7}
-              onPress={() => Alert.alert('Chat', 'Opening chat with driver...')}
-            >
-              <View style={s.driverActionIconCircle}>
-                <Icon name="chatbubble" size={16} color={Colors.info} />
-              </View>
-              <Text style={s.driverActionText}>Contact Driver</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={s.driverActionBtn}
-              activeOpacity={0.7}
-              onPress={() =>
-                Alert.alert(
-                  'Report',
-                  'Select a reason: Unsafe Driving, Rude Behavior, Vehicle Condition, Other'
-                )
-              }
-            >
-              <View style={[s.driverActionIconCircle, { backgroundColor: Colors.errorLight }]}>
-                <Icon name="flag" size={16} color={Colors.error} />
-              </View>
-              <Text style={[s.driverActionText, { color: Colors.error }]}>Report Driver</Text>
-            </TouchableOpacity>
-          </View>
+          {entry.driver && (
+            <View style={s.driverActions}>
+              <TouchableOpacity
+                style={s.driverActionBtn}
+                activeOpacity={0.7}
+                onPress={() =>
+                  driverPhone
+                    ? Alert.alert('Call Driver', `Calling ${driverName} at ${driverPhone}...`)
+                    : Alert.alert('Chat', 'Opening chat with driver...')
+                }
+              >
+                <View style={s.driverActionIconCircle}>
+                  <Icon name="chatbubble" size={16} color={Colors.info} />
+                </View>
+                <Text style={s.driverActionText}>Contact Driver</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={s.driverActionBtn}
+                activeOpacity={0.7}
+                onPress={() =>
+                  Alert.alert(
+                    'Report',
+                    'Select a reason: Unsafe Driving, Rude Behavior, Vehicle Condition, Other'
+                  )
+                }
+              >
+                <View style={[s.driverActionIconCircle, { backgroundColor: Colors.errorLight }]}>
+                  <Icon name="flag" size={16} color={Colors.error} />
+                </View>
+                <Text style={[s.driverActionText, { color: Colors.error }]}>Report Driver</Text>
+              </TouchableOpacity>
+            </View>
+          )}
         </View>
 
         <View style={s.section}>
@@ -371,7 +371,12 @@ export default function RideDetailsScreen() {
             <TouchableOpacity
               style={s.actionRow}
               activeOpacity={0.7}
-              onPress={() => router.push('/ride')}
+              onPress={() =>
+                router.push({
+                  pathname: '/ride',
+                  params: { pickup: entry.pickup, dropoff: entry.dropoff },
+                } as never)
+              }
             >
               <View style={[s.actionIconCircle, { backgroundColor: Colors.infoLight }]}>
                 <Icon name="car" size={18} color={Colors.info} />

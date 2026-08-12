@@ -38,6 +38,7 @@ const PLATFORM_FEES: Record<string, number> = {
   shop: 0.08,
   eat: 0.12,
   errands: 0.1,
+  parcel: 0.1,
   business: 0.1,
 };
 
@@ -172,6 +173,35 @@ export function refundEscrow(
   tx.refundedAt = new Date().toISOString();
 
   return { success: true, refundAmount: tx.totalAmount, transactionId: tx.id };
+}
+
+export function refundEscrowPartial(
+  tx: EscrowTransaction,
+  refundAmount: number,
+  reason: string
+): { success: boolean; refundAmount: number; remainingHold: number; transactionId: string } {
+  if (tx.status !== 'held') {
+    return {
+      success: false,
+      refundAmount: 0,
+      remainingHold: 0,
+      transactionId: tx.id,
+    };
+  }
+
+  const capped = Math.min(Math.max(refundAmount, 0), tx.totalAmount);
+  tx.payeeIds.forEach((p) => {
+    p.status = p.amount <= capped + 0.001 ? 'refunded' : 'pending';
+  });
+  tx.status = capped >= tx.totalAmount - 0.001 ? 'refunded' : 'partial_released';
+  tx.refundedAt = new Date().toISOString();
+
+  return {
+    success: true,
+    refundAmount: Math.round(capped * 100) / 100,
+    remainingHold: Math.round((tx.totalAmount - capped) * 100) / 100,
+    transactionId: tx.id,
+  };
 }
 
 export function splitEscrow(

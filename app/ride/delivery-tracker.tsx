@@ -8,6 +8,7 @@ import { Spacing, BorderRadius, Shadow } from '../../src/theme/spacing';
 import { Icon } from '../../src/components/Icon';
 import { SkeletonLoader } from '../../src/components/SkeletonLoader';
 import { useApp } from '../../src/store/AppContext';
+import type { ShipmentStatus } from '../../src/data/parcelMock';
 
 interface DeliveryItem {
   id: string;
@@ -24,69 +25,6 @@ interface DeliveryItem {
   etaMinutes?: number;
   distanceKm?: number;
 }
-
-const MOCK_DELIVERIES: DeliveryItem[] = [
-  {
-    id: 'DEL-001',
-    orderId: 'ORD-1234',
-    mode: 'shop',
-    modeLabel: 'Shop',
-    vehicleType: 'Sedan',
-    weightKg: 2.5,
-    pickup: 'OK Zimbabwe — Main Branch',
-    dropoff: '123 Main St, Harare',
-    status: 'in_transit',
-    driverName: 'Tinashe M.',
-    driverRating: 4.8,
-    etaMinutes: 15,
-    distanceKm: 2.3,
-  },
-  {
-    id: 'DEL-002',
-    orderId: 'ORD-2001',
-    mode: 'eat',
-    modeLabel: 'Eat',
-    vehicleType: 'Moto',
-    weightKg: 1.2,
-    pickup: "Nando's Eastgate",
-    dropoff: '456 High St, Harare',
-    status: 'out_for_delivery',
-    driverName: 'Sarah T.',
-    driverRating: 4.9,
-    etaMinutes: 5,
-    distanceKm: 0.8,
-  },
-  {
-    id: 'DEL-003',
-    orderId: 'ORD-789',
-    mode: 'errands',
-    modeLabel: 'Errands',
-    vehicleType: '5T Truck',
-    weightKg: 45,
-    pickup: 'Pick n Pay Avondale',
-    dropoff: '78 Samora Machel Ave',
-    status: 'pending',
-    driverName: 'John M.',
-    driverRating: 4.6,
-    etaMinutes: 25,
-    distanceKm: 5.0,
-  },
-  {
-    id: 'DEL-004',
-    orderId: 'ORD-4567',
-    mode: 'business',
-    modeLabel: 'Business',
-    vehicleType: 'Sedan',
-    weightKg: 0.5,
-    pickup: 'CBD Office Park',
-    dropoff: 'Borrowdale Village',
-    status: 'delivered',
-    driverName: 'Farai K.',
-    driverRating: 4.7,
-    etaMinutes: 0,
-    distanceKm: 8.2,
-  },
-];
 
 const STATUS_COLORS: Record<DeliveryItem['status'], string> = {
   pending: '#F59E0B',
@@ -114,18 +52,65 @@ const MODE_ICONS: Record<DeliveryItem['mode'], string> = {
   ride: 'car',
 };
 
+const MODE_LABELS: Record<DeliveryItem['mode'], string> = {
+  shop: 'Shop',
+  eat: 'Eat',
+  errands: 'Errands',
+  business: 'Business',
+  ride: 'Ride',
+};
+
+const SHIPMENT_STATUS_MAP: Record<ShipmentStatus, DeliveryItem['status']> = {
+  booking: 'pending',
+  transit: 'in_transit',
+  delivered: 'delivered',
+};
+
+const inferMode = (item: string): DeliveryItem['mode'] => {
+  const lower = item.toLowerCase();
+  if (/food|nando|restaurant/.test(lower)) return 'eat';
+  if (/shopping|pick n pay|ok zimbabwe|grocery/.test(lower)) return 'shop';
+  if (/errand/.test(lower)) return 'errands';
+  if (/business|document/.test(lower)) return 'business';
+  return 'ride';
+};
+
+const inferVehicle = (weightKg: number): string => {
+  if (weightKg <= 15) return 'Moto';
+  if (weightKg <= 100) return 'Sedan';
+  return 'Truck';
+};
+
 export default function DeliveryTrackerScreen() {
   const safeBack = useSafeBack();
   const router = useRouter();
-  const { fireTrigger } = useApp();
+  const { parcelShipments } = useApp();
   const [loading, setLoading] = useState(true);
-  const [deliveries, setDeliveries] = useState<DeliveryItem[]>(MOCK_DELIVERIES);
   const [activeFilter, setActiveFilter] = useState<'all' | DeliveryItem['mode']>('all');
 
   useEffect(() => {
     const timer = setTimeout(() => setLoading(false), 500);
     return () => clearTimeout(timer);
   }, []);
+
+  const deliveries: DeliveryItem[] = parcelShipments.map((ship) => {
+    const mode = inferMode(ship.item);
+    return {
+      id: ship.id,
+      orderId: ship.id,
+      mode,
+      modeLabel: MODE_LABELS[mode],
+      vehicleType: inferVehicle(ship.weightKg),
+      weightKg: ship.weightKg,
+      pickup: ship.from,
+      dropoff: ship.to,
+      status: SHIPMENT_STATUS_MAP[ship.status],
+      driverName: ship.courier || undefined,
+      driverRating: 4.8,
+      etaMinutes: ship.status === 'delivered' ? 0 : 15,
+      distanceKm: 0,
+    };
+  });
 
   const openDetail = (delivery: DeliveryItem) =>
     router.push({ pathname: '/ride/parcel-track', params: { id: delivery.orderId } } as never);

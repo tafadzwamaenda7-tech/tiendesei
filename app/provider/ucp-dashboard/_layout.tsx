@@ -3,7 +3,10 @@ import { Tabs } from 'expo-router';
 import { ProviderTabBar, ProviderTabDef } from '../../../src/components/ProviderTabBar';
 
 const TABS: ProviderTabDef[] = [
-  { name: 'index', label: 'Dashboard', icon: 'grid-outline', iconActive: 'grid' },
+  { name: 'index', label: 'Overview', icon: 'grid-outline', iconActive: 'grid' },
+  { name: 'merchants', label: 'Merchants', icon: 'storefront-outline', iconActive: 'storefront' },
+  { name: 'products', label: 'Products', icon: 'cube-outline', iconActive: 'cube' },
+  { name: 'sync', label: 'Sync', icon: 'sync-outline', iconActive: 'sync' },
 ];
 
 export default function UCPDashboardLayout() {

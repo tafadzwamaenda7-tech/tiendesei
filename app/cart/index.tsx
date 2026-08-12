@@ -23,7 +23,19 @@ import { SkeletonLoader } from '../../src/components/SkeletonLoader';
 export default function CartScreen() {
   const router = useRouter();
   const safeBack = useSafeBack();
-  const { cart, removeFromCart, decrementQuantity, updateQuantity, clearCart } = useApp();
+  const {
+    cart,
+    removeFromCart,
+    decrementQuantity,
+    updateQuantity,
+    clearCart,
+    cartReservation,
+    reservationMinutesLeft,
+    holdCartReservation,
+    groupBuy,
+    groupBuyTotalUsd,
+    groupBuySavingsUsd,
+  } = useApp();
 
   const [promoCode, setPromoCode] = useState('');
   const [appliedPromo, setAppliedPromo] = useState<string | null>(null);
@@ -44,8 +56,9 @@ export default function CartScreen() {
   );
 
   const deliveryFee = cart.length > 0 ? 2.0 : 0;
-  const tax = subtotal * 0.15;
-  const grandTotal = subtotal + deliveryFee + tax - discount;
+  const effectiveSubtotal = groupBuy.active ? groupBuyTotalUsd : subtotal;
+  const tax = effectiveSubtotal * 0.15;
+  const grandTotal = effectiveSubtotal + deliveryFee + tax - discount;
   const totalItemCount = useMemo(() => cart.reduce((sum, item) => sum + item.qty, 0), [cart]);
   const isEmpty = cart.length === 0;
 
@@ -228,6 +241,42 @@ export default function CartScreen() {
             </View>
           ))}
 
+          {cartReservation ? (
+            <TouchableOpacity
+              style={s.reserveBanner}
+              activeOpacity={0.8}
+              onPress={() => holdCartReservation()}
+            >
+              <View style={s.reserveIcon}>
+                <Icon name="lock-closed" size={14} color={Colors.warning} />
+              </View>
+              <View style={s.reserveInfo}>
+                <Text style={s.reserveTitle}>
+                  {totalItemCount} item{totalItemCount !== 1 ? 's' : ''} reserved
+                </Text>
+                <Text style={s.reserveSubtitle}>
+                  Expiring in {reservationMinutesLeft} min · tap to refresh hold
+                </Text>
+              </View>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={s.reserveBanner}
+              activeOpacity={0.8}
+              onPress={() => holdCartReservation()}
+            >
+              <View style={s.reserveIcon}>
+                <Icon name="shield-checkmark" size={14} color={Colors.primary} />
+              </View>
+              <View style={s.reserveInfo}>
+                <Text style={s.reserveTitle}>Hold my items</Text>
+                <Text style={s.reserveSubtitle}>
+                  Reserve stock for 10 minutes while you finish up
+                </Text>
+              </View>
+            </TouchableOpacity>
+          )}
+
           <View style={s.promoCard}>
             <View style={s.promoHeader}>
               <Icon name="pricetag" size={16} color={Colors.primary} />
@@ -291,6 +340,12 @@ export default function CartScreen() {
               <View style={s.summaryRow}>
                 <Text style={s.summaryLabel}>Discount</Text>
                 <Text style={s.discountValue}>-${discount.toFixed(2)}</Text>
+              </View>
+            )}
+            {groupBuy.active && groupBuySavingsUsd > 0 && (
+              <View style={s.summaryRow}>
+                <Text style={s.summaryLabel}>Group Buy ({groupBuy.participants} people)</Text>
+                <Text style={s.discountValue}>-${groupBuySavingsUsd.toFixed(2)}</Text>
               </View>
             )}
             <View style={s.summaryDivider} />
@@ -511,6 +566,37 @@ const s = StyleSheet.create({
   itemPrice: {
     ...Typography.headline,
     color: Colors.textPrimary,
+  },
+  reserveBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.s,
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.l,
+    padding: Spacing.m,
+    marginBottom: Spacing.m,
+    ...Shadow.xs,
+  },
+  reserveIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: BorderRadius.full,
+    backgroundColor: Colors.warningLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reserveInfo: {
+    flex: 1,
+  },
+  reserveTitle: {
+    ...Typography.subhead,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  reserveSubtitle: {
+    ...Typography.caption1,
+    color: Colors.textTertiary,
+    marginTop: 1,
   },
   promoCard: {
     backgroundColor: Colors.surface,

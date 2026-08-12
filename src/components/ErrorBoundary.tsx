@@ -4,7 +4,6 @@ import Colors from '../theme/colors';
 import { Typography } from '../theme/typography';
 import { Spacing, BorderRadius } from '../theme/spacing';
 import { Icon } from './Icon';
-import { ErrorHandler } from '../utils/ErrorTypes';
 
 interface Props {
   children: ReactNode;
@@ -32,17 +31,8 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    // Log to our centralized error handler
-    ErrorHandler.log(
-      {
-        code: 'CRASH_001',
-        message: error.message,
-        severity: 'critical',
-        technicalDetails: info.componentStack,
-      },
-      'GlobalBoundary'
-    );
-    
+    console.error(`[ErrorLog] GlobalBoundary: CRASH_001 - ${error.message}`, info.componentStack);
+
     this.props.onError?.(error, info);
   }
 
@@ -92,7 +82,12 @@ const s = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: Spacing.l,
   },
-  title: { ...Typography.title2, color: Colors.textPrimary, marginBottom: Spacing.s, textAlign: 'center' },
+  title: {
+    ...Typography.title2,
+    color: Colors.textPrimary,
+    marginBottom: Spacing.s,
+    textAlign: 'center',
+  },
   message: {
     ...Typography.callout,
     color: Colors.textTertiary,

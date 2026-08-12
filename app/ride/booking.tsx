@@ -18,7 +18,6 @@ import { Typography } from '../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../src/theme/spacing';
 import { Icon } from '../../src/components/Icon';
 import { useApp } from '../../src/store/AppContext';
-import { useDemoStore } from '../../src/store/demoStore';
 import { haptics } from '../../src/utils/haptics';
 import {
   calculateRideEstimate,
@@ -72,15 +71,16 @@ export default function RideBookingScreen() {
     poolSavings?: string;
   }>();
   const { walletBalance, activeRide, setActiveRide } = useApp();
-  const { createRideBooking } = useDemoStore();
   const [pickup, setPickup] = useState(params.pickup ?? '123 Main St, Harare');
   const [dropoff, setDropoff] = useState(params.dropoff ?? '');
   const [passengers, setPassengers] = useState(1);
   const [weight, setWeight] = useState(0);
   const [isSearching, setIsSearching] = useState(false);
   const [showShareOptions, setShowShareOptions] = useState(false);
-  const [ridePlusMode, setRidePlusMode] = useState<RidePlusMode>("STANDARD");
+  const [ridePlusMode, setRidePlusMode] = useState<RidePlusMode>('STANDARD');
   const [ridePlusConfig, setRidePlusConfig] = useState<RidePlusConfig | null>(null);
+  const [nameYourPrice, setNameYourPrice] = useState(false);
+  const [budgetUsd, setBudgetUsd] = useState('');
 
   const distance = useMemo(() => (dropoff.trim() ? 5 + Math.random() * 10 : 0), [dropoff]);
   const duration = useMemo(() => distance * 3 + 5, [distance]);
@@ -105,10 +105,11 @@ export default function RideBookingScreen() {
 
   const pooledFareUsd = params.fare ? parseFloat(params.fare) : null;
   const isPooled = params.pooled === '1' && pooledFareUsd != null;
-  
+  const fareUsd = isPooled ? pooledFareUsd! : (estimate?.adjustedFare ?? 0);
+
   // Ride+ Orchestration Logic
   const ridePlusFare = useMemo(() => {
-    if (ridePlusMode === "STANDARD" || !estimate) return null;
+    if (ridePlusMode === 'STANDARD' || !estimate) return null;
     const config: RidePlusConfig = { mode: ridePlusMode };
     const feasible = validateRidePlusFeasibility(distance, config);
     if (!feasible.feasible) return null;
@@ -116,7 +117,6 @@ export default function RideBookingScreen() {
   }, [ridePlusMode, distance, estimate]);
 
   const finalFareUsd = ridePlusFare ? ridePlusFare.total : fareUsd;
-  const fareUsd = isPooled ? pooledFareUsd! : (estimate?.adjustedFare ?? 0);
 
   const poolMatches = useMemo(() => {
     if (!dropoff.trim()) return [];
@@ -140,44 +140,41 @@ export default function RideBookingScreen() {
     );
   }, [dropoff]);
 
-  const handleBook = useCallback(async () => {
+  const handleBook = useCallback(() => {
     if (!dropoff.trim() || !estimate) return;
     haptics.impact('medium');
 
-    try {
-      const ride = await createRideBooking({
-        id: `RIDE-${Date.now().toString(36).toUpperCase()}`,
-        status: 'searching',
-        vehicleId: estimate.vehicle.category,
-        pickup,
-        dropoff,
-        stops: [],
-        fare: { usd: finalFareUsd, zig: Math.round(finalFareUsd * 36) },
-        driver: null,
-        etaSeconds: estimate.etaMinutes * 60,
-        distanceKm: estimate.distanceKm,
-        createdAt: new Date().toISOString(),
-        favorite: false,
-        preferences: { wheelchair: false, childSeat: false, quietRide: false },
-        insurance: false,
-        billingType: 'wallet',
-        trafficLevel: 'moderate',
-        altRoutes: [],
-      });
-      
-      setActiveRide(ride);
-      setIsSearching(true);
-      setTimeout(() => {
-        setIsSearching(false);
-        router.push({
-          pathname: '/ride/driver-offers',
-          params: { pickup, dropoff },
-        } as never);
-      }, 2000);
-    } catch (error) {
-      console.error('Failed to create ride booking:', error);
-    }
-  }, [dropoff, pickup, estimate, fareUsd, setActiveRide, router, createRideBooking]);
+    const ride = {
+      id: `RIDE-${Date.now().toString(36).toUpperCase()}`,
+      status: nameYourPrice ? ('bidding' as const) : ('searching' as const),
+      vehicleId: estimate.vehicle.category,
+      pickup,
+      dropoff,
+      stops: [] as string[],
+      fare: { usd: finalFareUsd, zig: Math.round(finalFareUsd * 36) },
+      driver: null,
+      etaSeconds: estimate.etaMinutes * 60,
+      distanceKm: estimate.distanceKm,
+      createdAt: new Date().toISOString(),
+      favorite: false,
+      preferences: { wheelchair: false, childSeat: false, quietRide: false },
+      insurance: false,
+      billingType: 'wallet' as const,
+      trafficLevel: 'moderate' as const,
+      altRoutes: [],
+      budgetUsd: nameYourPrice ? parseFloat(budgetUsd) || estimate.adjustedFare : undefined,
+    };
+
+    setActiveRide(ride);
+    setIsSearching(true);
+    setTimeout(() => {
+      setIsSearching(false);
+      router.push({
+        pathname: nameYourPrice ? '/ride/bidding' : '/ride/driver-offers',
+        params: { pickup, dropoff },
+      } as never);
+    }, 2000);
+  }, [dropoff, pickup, estimate, fareUsd, setActiveRide, router, nameYourPrice, budgetUsd]);
 
   const handleShareRide = useCallback(() => {
     haptics.selection();
@@ -360,6 +357,40 @@ export default function RideBookingScreen() {
               </View>
             </View>
           )}
+          <View style={s.optionRow}>
+            <View style={s.optionLabel}>
+              <Icon name="pricetag" size={16} color={SemanticColors.ride} />
+              <Text style={s.optionText}>Name Your Price</Text>
+            </View>
+            <TouchableOpacity
+              style={[s.nypToggle, nameYourPrice && s.nypToggleActive]}
+              activeOpacity={0.7}
+              onPress={() => {
+                setNameYourPrice(!nameYourPrice);
+                haptics.selection();
+              }}
+            >
+              <Text style={[s.nypToggleText, nameYourPrice && s.nypToggleTextActive]}>
+                {nameYourPrice ? 'ON' : 'OFF'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+          {nameYourPrice && (
+            <View style={s.optionRow}>
+              <View style={s.optionLabel}>
+                <Icon name="wallet" size={16} color={SemanticColors.ride} />
+                <Text style={s.optionText}>Max budget</Text>
+              </View>
+              <TextInput
+                style={s.nypBudgetInput}
+                value={budgetUsd}
+                onChangeText={setBudgetUsd}
+                placeholder={`$${(estimate?.adjustedFare ?? 12).toFixed(2)}`}
+                placeholderTextColor={Colors.textTertiary}
+                keyboardType="decimal-pad"
+              />
+            </View>
+          )}
           {poolMatches.length > 0 && (
             <TouchableOpacity style={s.poolOption} activeOpacity={0.8} onPress={handleShareRide}>
               <View style={s.poolLabel}>
@@ -421,7 +452,9 @@ export default function RideBookingScreen() {
             ) : (
               <Text style={s.bookBtnText}>
                 {dropoff.trim()
-                  ? `Create Order · $${estimate?.adjustedFare.toFixed(2) ?? '—'}`
+                  ? nameYourPrice
+                    ? `Name Your Price · max $${(parseFloat(budgetUsd) || estimate?.adjustedFare || 0).toFixed(2)}`
+                    : `Create Order · $${estimate?.adjustedFare.toFixed(2) ?? '—'}`
                   : 'Enter destination'}
               </Text>
             )}
@@ -582,6 +615,33 @@ const s = StyleSheet.create({
     color: Colors.textPrimary,
     minWidth: 30,
     textAlign: 'center',
+  },
+  nypToggle: {
+    paddingHorizontal: 12,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: Colors.surfaceSecondary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nypToggleActive: { backgroundColor: SemanticColors.ride },
+  nypToggleText: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+    color: Colors.textSecondary,
+  },
+  nypToggleTextActive: { color: Colors.white },
+  nypBudgetInput: {
+    minWidth: 72,
+    backgroundColor: Colors.surfaceSecondary,
+    borderRadius: BorderRadius.s,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    fontSize: 14,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    textAlign: 'right',
   },
   poolOption: {
     flexDirection: 'row',

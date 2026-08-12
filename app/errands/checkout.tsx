@@ -16,20 +16,22 @@ import { Colors, SemanticColors } from '../../src/theme/colors';
 import { Typography } from '../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../src/theme/spacing';
 import { Icon } from '../../src/components/Icon';
+import { CheckoutSteps } from '../../src/components/checkout/CheckoutSteps';
+import { getCheckoutConfig } from '../../src/config/checkoutConfig';
 import { useApp } from '../../src/store/AppContext';
 import { mockTaskers } from '../../src/data/mockData';
 import { SkeletonLoader, SkeletonCard } from '../../src/components/SkeletonLoader';
+import { USE_NATIVE_DRIVER } from '../../src/utils/animations';
 
-const STEPS = ['Review', 'Payment', 'Escrow', 'Confirm'];
+const { steps: STEPS, paymentMethods: PAYMENT_METHODS, accent } = getCheckoutConfig('errands');
 
-const PAYMENT_METHODS = [
-  { id: 'ecocash', name: 'EcoCash', icon: 'phone' },
-  { id: 'visa', name: 'Visa Card', icon: 'card' },
-  { id: 'wallet', name: 'Tiendesei Wallet', icon: 'wallet' },
-];
-
-function pickRandomTasker() {
-  const t = mockTaskers[Math.floor(Math.random() * mockTaskers.length)];
+function pickTasker(serviceName: string) {
+  const matches = mockTaskers
+    .filter((t) => t.skills.some((s) => s.toLowerCase().includes(serviceName.toLowerCase())))
+    .sort((a, b) => b.rating - a.rating);
+  const t = (
+    matches.length > 0 ? matches : [...mockTaskers].sort((a, b) => b.rating - a.rating)
+  )[0];
   return {
     taskerId: t.id,
     taskerName: t.name,
@@ -44,7 +46,13 @@ function pickRandomTasker() {
 export default function ErrandsCheckoutScreen() {
   const router = useRouter();
   const safeBack = useSafeBack();
-  const { updateErrandsTask } = useApp();
+  const {
+    updateErrandsTask,
+    acceptErrandsTask,
+    createOrderEscrow,
+    deductFromWallet,
+    walletBalance,
+  } = useApp();
   const params = useLocalSearchParams<{
     taskId: string;
     serviceName: string;
@@ -87,35 +95,56 @@ export default function ErrandsCheckoutScreen() {
   const [toast, setToast] = useState('');
   const toastOpacity = useRef(new Animated.Value(0)).current;
 
-  const showToast = (message: string) => {
+  const showToast = (message: string, navigate = true) => {
     setToast(message);
-    Animated.timing(toastOpacity, { toValue: 1, duration: 300, useNativeDriver: true }).start(
-      () => {
-        setTimeout(() => {
-          Animated.timing(toastOpacity, { toValue: 0, duration: 300, useNativeDriver: true }).start(
-            () => {
-              setToast('');
-              router.replace(`/errands/task-details/${taskId}`);
-            }
-          );
-        }, 1500);
-      }
-    );
+    Animated.timing(toastOpacity, {
+      toValue: 1,
+      duration: 300,
+      useNativeDriver: USE_NATIVE_DRIVER,
+    }).start(() => {
+      setTimeout(() => {
+        Animated.timing(toastOpacity, {
+          toValue: 0,
+          duration: 300,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }).start(() => {
+          setToast('');
+          if (navigate) router.replace(`/errands/task-details/${taskId}`);
+        });
+      }, 1500);
+    });
   };
 
   const handleNext = () => {
     if (step === STEPS.length - 1) {
-      const tasker = pickRandomTasker();
+      if (walletBalance.usd < estimate) {
+        showToast('Insufficient wallet balance', false);
+        return;
+      }
+      const tasker = pickTasker(serviceName);
+      const deducted = deductFromWallet({ usd: estimate, zig: 0 });
+      if (!deducted) {
+        showToast('Payment failed — try again', false);
+        return;
+      }
+      acceptErrandsTask(taskId, tasker.taskerId, tasker.taskerName, tasker.taskerRating);
       updateErrandsTask(taskId, {
         paymentMethod: selectedPayment,
         paidBySelf: payingFor === 'self',
         recipientPhone: payingFor === 'someone' ? recipientPhone : undefined,
-        status: 'accepted',
-        taskerId: tasker.taskerId,
-        taskerName: tasker.taskerName,
-        taskerRating: tasker.taskerRating,
         taskerAvatar: tasker.taskerAvatar,
       });
+      createOrderEscrow(
+        taskId,
+        'errands',
+        {
+          payeeId: tasker.taskerId,
+          payeeName: tasker.taskerName,
+          role: 'tasker',
+          amount: taskerAmount,
+        },
+        estimate
+      );
       showToast('Task placed successfully!');
       return;
     }
@@ -129,63 +158,6 @@ export default function ErrandsCheckoutScreen() {
       safeBack();
     }
   };
-
-  const renderStepIndicator = () => (
-    <View style={s.stepRow}>
-      {STEPS.map((label, index) => {
-        const isActive = index === step;
-        const isDone = index < step;
-        return (
-          <React.Fragment key={label}>
-            <View style={s.stepItem}>
-              <View
-                style={[
-                  s.stepDot,
-                  {
-                    backgroundColor:
-                      isDone || isActive ? SemanticColors.errands : Colors.surfaceSecondary,
-                  },
-                ]}
-              >
-                {isDone ? (
-                  <Icon name="checkmark" size={12} color={Colors.white} />
-                ) : (
-                  <Text
-                    style={[s.stepNum, { color: isActive ? Colors.white : Colors.textTertiary }]}
-                  >
-                    {index + 1}
-                  </Text>
-                )}
-              </View>
-              <Text
-                style={[
-                  s.stepLabel,
-                  {
-                    color: isActive
-                      ? SemanticColors.errands
-                      : isDone
-                        ? Colors.textPrimary
-                        : Colors.textTertiary,
-                    fontWeight: isActive ? '600' : '400',
-                  },
-                ]}
-              >
-                {label}
-              </Text>
-            </View>
-            {index < STEPS.length - 1 && (
-              <View
-                style={[
-                  s.stepLine,
-                  { backgroundColor: isDone ? SemanticColors.errands : Colors.border },
-                ]}
-              />
-            )}
-          </React.Fragment>
-        );
-      })}
-    </View>
-  );
 
   const renderStep0 = () => (
     <View style={s.stepContent}>
@@ -321,7 +293,7 @@ export default function ErrandsCheckoutScreen() {
                   { color: active ? SemanticColors.errands : Colors.textSecondary },
                 ]}
               >
-                {method.name}
+                {method.label}
               </Text>
               <View
                 style={[s.radio, { borderColor: active ? SemanticColors.errands : Colors.border }]}
@@ -392,7 +364,7 @@ export default function ErrandsCheckoutScreen() {
         <View style={s.confirmRow}>
           <Text style={s.confirmLabel}>Payment</Text>
           <Text style={s.confirmValue}>
-            {PAYMENT_METHODS.find((m) => m.id === selectedPayment)?.name}
+            {PAYMENT_METHODS.find((m) => m.id === selectedPayment)?.label}
           </Text>
         </View>
         <View style={s.divider} />
@@ -434,7 +406,7 @@ export default function ErrandsCheckoutScreen() {
         <View style={{ width: 40 }} />
       </View>
 
-      {renderStepIndicator()}
+      <CheckoutSteps steps={STEPS} current={step} accent={accent.color} />
 
       <ScrollView
         style={s.scroll}
@@ -490,25 +462,6 @@ const s = StyleSheet.create({
     justifyContent: 'center',
   },
   headerTitle: { ...Typography.headline, flex: 1, textAlign: 'center', color: Colors.textPrimary },
-  stepRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: Spacing.xl,
-    paddingVertical: Spacing.l,
-    backgroundColor: Colors.surface,
-  },
-  stepItem: { alignItems: 'center', flex: 1 },
-  stepDot: {
-    width: 32,
-    height: 32,
-    borderRadius: BorderRadius.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: Spacing.xs,
-  },
-  stepNum: { ...Typography.caption2, fontWeight: '600' },
-  stepLabel: { ...Typography.caption2, textAlign: 'center' },
-  stepLine: { flex: 1, height: 2, marginBottom: 22 },
   scroll: { flex: 1 },
   scrollContent: { paddingBottom: Spacing.xxl },
   stepContent: { paddingHorizontal: Spacing.l, paddingTop: Spacing.m },

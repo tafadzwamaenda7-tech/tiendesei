@@ -70,11 +70,12 @@ export default function RestaurantMenuScreen() {
       variant: modifiers.length > 0 ? modifiers.map((m) => m.name).join(', ') : undefined,
       qty,
       price: {
-        usd: unitPrice * qty,
-        zig: Math.round(unitPrice * qty * 35.6),
+        usd: unitPrice,
+        zig: Math.round(unitPrice * 35.6),
       },
       mode: 'eat',
       vendor: restaurant.name,
+      dietary: item.dietary,
     });
     setShowToast(true);
   };

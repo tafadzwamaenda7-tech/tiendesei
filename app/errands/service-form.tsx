@@ -17,7 +17,8 @@ import { Colors, SemanticColors } from '../../src/theme/colors';
 import { Typography } from '../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../src/theme/spacing';
 import { Icon } from '../../src/components/Icon';
-import { mockServiceCatalog } from '../../src/data/mockData';
+import { mockServiceCatalog, getPriceRange } from '../../src/data/serviceCatalog';
+import { getWorkflowSteps } from '../../src/services/errandWorkflows';
 import { useApp } from '../../src/store/AppContext';
 import { ErrandTask } from '../../src/types';
 import { SkeletonLoader, SkeletonCard } from '../../src/components/SkeletonLoader';
@@ -31,7 +32,7 @@ export default function ServiceFormScreen() {
   const safeBack = useSafeBack();
   const { serviceId } = useLocalSearchParams<{ serviceId: string }>();
   const service = mockServiceCatalog.find((s) => s.id === serviceId);
-  const { addErrandsTask } = useApp();
+  const { addErrandsTask, addToCart } = useApp();
 
   const [loading, setLoading] = useState(true);
 
@@ -46,6 +47,7 @@ export default function ServiceFormScreen() {
   const [scheduleDate, setScheduleDate] = useState('Tomorrow');
   const [scheduleTime, setScheduleTime] = useState('10:00 AM');
   const [submitting, setSubmitting] = useState(false);
+  const [userBudget, setUserBudget] = useState('');
 
   if (!service) {
     return (
@@ -80,17 +82,93 @@ export default function ServiceFormScreen() {
     }
   };
 
+  const sectionIcon = (label: string): string => {
+    switch (label) {
+      case 'When':
+        return 'calendar';
+      case 'Where':
+        return 'location';
+      case 'Safety':
+        return 'shield-checkmark';
+      case 'Recipient':
+        return 'person';
+      case 'Route':
+        return 'navigate';
+      case 'Package':
+        return 'cube';
+      case 'Delivery':
+        return 'bicycle';
+      case 'Groceries':
+      case 'Shopping':
+        return 'cart';
+      case 'Job':
+      case 'Scope':
+        return 'hammer';
+      case 'Cleaning':
+        return 'sparkles';
+      case 'Ironing':
+        return 'shirt';
+      case 'Laundry':
+        return 'water';
+      case 'Gardening':
+        return 'leaf';
+      case 'Landscaping':
+        return 'flower';
+      case 'Pets':
+        return 'paw';
+      case 'Care':
+        return 'heart';
+      case 'Health':
+        return 'medkit';
+      case 'Activities':
+        return 'play';
+      case 'Errand':
+        return 'clipboard';
+      case 'Childcare Details':
+      case 'Care Recipient':
+        return 'walk';
+      default:
+        return 'settings-outline';
+    }
+  };
+
+  const sections: { label: string; fields: (typeof service.fields)[number][] }[] = [];
+  const sectionIndex = new Map<string, (typeof sections)[number]>();
+  service.fields.forEach((f) => {
+    const label = f.section ?? 'Details';
+    const existing = sectionIndex.get(label);
+    if (existing) existing.fields.push(f);
+    else {
+      const group = { label, fields: [f] };
+      sectionIndex.set(label, group);
+      sections.push(group);
+    }
+  });
+
+  const resolveHours = (): number => {
+    const dur = formValues['duration'];
+    if (typeof dur === 'number' && dur > 0) return dur;
+    if (typeof dur === 'string') {
+      const m = dur.match(/(\d+(?:\.\d+)?)/);
+      if (m) return Math.max(1, parseFloat(m[1]));
+    }
+    return 1;
+  };
+
   const calculateEstimate = () => {
-    let total = service.basePrice;
+    let addonsTotal = 0;
     service.fields.forEach((field) => {
       if (field.addons) {
         const selected = (formValues[field.name] as string[]) || [];
         field.addons.forEach((addon) => {
-          if (selected.includes(addon.name)) total += addon.price;
+          if (selected.includes(addon.name)) addonsTotal += addon.price;
         });
       }
     });
-    return total;
+    if (service.pricingModel === 'hourly') {
+      return service.basePrice * resolveHours() + addonsTotal;
+    }
+    return service.basePrice + addonsTotal;
   };
 
   const buildTaskSummary = () => {
@@ -112,14 +190,42 @@ export default function ServiceFormScreen() {
     return lines.join('\n');
   };
 
-  const handleSubmit = () => {
+  const getMissingRequired = () => {
     const requiredFields = service.fields.filter((f) => f.required);
-    const missing = requiredFields.filter((f) => {
+    return requiredFields.filter((f) => {
       const val = formValues[f.name];
       if (f.type === 'checkboxes') return !val || (Array.isArray(val) && val.length === 0);
       if (f.type === 'toggle') return val === undefined || val === null;
       return !val;
     });
+  };
+
+  const handleAddToCart = () => {
+    const missing = getMissingRequired();
+    if (missing.length > 0) {
+      Alert.alert(
+        'Missing Information',
+        `Please fill in: ${missing.map((f) => f.label).join(', ')}`
+      );
+      return;
+    }
+
+    const estimate = calculateEstimate();
+    const schedule = (formValues.schedule as string) || `${scheduleDate} at ${scheduleTime}`;
+    addToCart({
+      id: `errands_${service.id}`,
+      name: service.name,
+      variant: schedule,
+      qty: 1,
+      price: { usd: Math.round(estimate * 100) / 100, zig: 0 },
+      mode: 'errands',
+      vendor: 'Tasker',
+    });
+    router.push('/cart');
+  };
+
+  const handleSubmit = () => {
+    const missing = getMissingRequired();
     if (missing.length > 0) {
       Alert.alert(
         'Missing Information',
@@ -130,6 +236,7 @@ export default function ServiceFormScreen() {
 
     setSubmitting(true);
     const estimate = calculateEstimate();
+    const budget = userBudget && parseFloat(userBudget) > 0 ? parseFloat(userBudget) : estimate;
     const summary = buildTaskSummary();
     const schedule = (formValues.schedule as string) || `${scheduleDate} at ${scheduleTime}`;
     const location = (formValues.location as string) || (formValues.address as string) || '';
@@ -139,16 +246,17 @@ export default function ServiceFormScreen() {
       id: taskId,
       serviceId: service.id,
       serviceName: service.name,
-      category: service.id,
+      category: service.category,
       title: service.name,
       description: summary || service.description,
       formValues,
       addOns: [],
+      workflow: service.workflow,
       schedule,
       time: scheduleTime,
-      duration: (formValues.duration as number) || 1,
+      duration: resolveHours(),
       location,
-      budget: estimate,
+      budget,
       estimate,
       status: 'posted',
       paymentMethod: 'ecocash',
@@ -169,6 +277,7 @@ export default function ServiceFormScreen() {
           serviceId: service.id,
           serviceColor: service.color,
           estimate: estimate.toFixed(2),
+          budget: budget.toFixed(2),
           basePrice: service.basePrice.toFixed(2),
           pricingModel: service.pricingModel,
           schedule,
@@ -498,6 +607,8 @@ export default function ServiceFormScreen() {
     );
   }
 
+  const estimate = calculateEstimate();
+
   return (
     <SafeAreaView style={s.container}>
       <View style={s.header}>
@@ -530,6 +641,31 @@ export default function ServiceFormScreen() {
           <View style={s.infoTextWrap}>
             <Text style={s.infoTitle}>{service.name}</Text>
             <Text style={s.infoDesc}>{service.description}</Text>
+            <View style={s.infoMetaRow}>
+              <View style={s.infoMetaItem}>
+                <Icon name="star" size={12} color={Colors.star} />
+                <Text style={s.infoMetaText}>{service.rating.toFixed(1)}</Text>
+                <Text style={s.infoMetaSub}>({service.reviewCount})</Text>
+              </View>
+              <View style={s.metaDot} />
+              <View style={s.infoMetaItem}>
+                <Icon name="time-outline" size={12} color={Colors.textTertiary} />
+                <Text style={s.infoMetaText}>{service.durationLabel}</Text>
+              </View>
+              <View style={s.metaDot} />
+              <View style={s.infoMetaItem}>
+                <Icon name="calendar" size={12} color={Colors.textTertiary} />
+                <Text style={s.infoMetaText}>{service.bookingWindow}</Text>
+              </View>
+            </View>
+            <View style={s.reqRow}>
+              {service.requirements.map((r) => (
+                <View key={r} style={s.reqChip}>
+                  <Icon name="checkmark-circle" size={11} color={service.color} />
+                  <Text style={[s.reqChipText, { color: service.color }]}>{r}</Text>
+                </View>
+              ))}
+            </View>
           </View>
         </View>
 
@@ -548,13 +684,13 @@ export default function ServiceFormScreen() {
         <View style={s.workflowCard}>
           <Text style={s.sectionLabel}>How it works</Text>
           <View style={s.workflowRow}>
-            {service.workflow.map((step, i) => (
-              <React.Fragment key={step}>
+            {getWorkflowSteps(service.workflow).map((step, i) => (
+              <React.Fragment key={step.key}>
                 <View style={s.workflowStep}>
                   <View style={[s.workflowDot, { backgroundColor: SemanticColors.errands }]}>
-                    <Text style={s.workflowDotText}>{i + 1}</Text>
+                    <Icon name={step.icon} size={14} color={Colors.white} />
                   </View>
-                  <Text style={s.workflowStepText}>{step.replace(/_/g, ' ')}</Text>
+                  <Text style={s.workflowStepText}>{step.label}</Text>
                 </View>
                 {i < service.workflow.length - 1 && <View style={s.workflowLine} />}
               </React.Fragment>
@@ -564,7 +700,70 @@ export default function ServiceFormScreen() {
 
         <View style={s.fieldsCard}>
           <Text style={s.sectionLabel}>Task Details</Text>
-          {service.fields.map(renderField)}
+          {sections.map((sec) => (
+            <View key={sec.label} style={s.formSection}>
+              <View style={s.formSectionHead}>
+                <View style={s.formSectionIcon}>
+                  <Icon name={sectionIcon(sec.label)} size={14} color={SemanticColors.errands} />
+                </View>
+                <Text style={s.formSectionTitle}>{sec.label}</Text>
+              </View>
+              {sec.fields.map(renderField)}
+            </View>
+          ))}
+        </View>
+
+        {!service.fields.some((f) => f.name === 'budget') && (
+          <View style={s.budgetCard}>
+            <View style={s.budgetHead}>
+              <Icon name="cash" size={18} color={SemanticColors.errands} />
+              <Text style={[s.sectionLabel, { marginBottom: 0 }]}>Your Budget</Text>
+            </View>
+            <Text style={s.budgetHint}>Recommended range: {getPriceRange(service)}</Text>
+            <View style={s.budgetRow}>
+              <Text style={s.budgetCurrency}>$</Text>
+              <TextInput
+                style={s.budgetInput}
+                placeholder={String(estimate)}
+                placeholderTextColor={Colors.textTertiary}
+                value={userBudget}
+                onChangeText={setUserBudget}
+                keyboardType="numeric"
+              />
+              <Text style={s.budgetUnit}>USD</Text>
+            </View>
+          </View>
+        )}
+
+        <View style={s.optionsCard}>
+          <View style={s.budgetHead}>
+            <Icon name="options" size={18} color={SemanticColors.errands} />
+            <Text style={[s.sectionLabel, { marginBottom: 0 }]}>Options</Text>
+          </View>
+          <View style={s.optionRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={s.optionLabel}>Urgent</Text>
+              <Text style={s.optionDesc}>Prioritize matching for a faster start</Text>
+            </View>
+            <Switch
+              value={!!formValues['urgent']}
+              onValueChange={(v) => setField('urgent', v)}
+              trackColor={{ false: Colors.border, true: SemanticColors.errandsMuted }}
+              thumbColor={formValues['urgent'] ? SemanticColors.errands : Colors.textTertiary}
+            />
+          </View>
+          <View style={[s.optionRow, { borderTopWidth: 1, borderTopColor: Colors.border }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={s.optionLabel}>Recurring</Text>
+              <Text style={s.optionDesc}>Repeat this task daily, weekly or monthly</Text>
+            </View>
+            <Switch
+              value={!!formValues['recurring']}
+              onValueChange={(v) => setField('recurring', v)}
+              trackColor={{ false: Colors.border, true: SemanticColors.errandsMuted }}
+              thumbColor={formValues['recurring'] ? SemanticColors.errands : Colors.textTertiary}
+            />
+          </View>
         </View>
 
         <View style={s.estimateCard}>
@@ -572,16 +771,29 @@ export default function ServiceFormScreen() {
             <Icon name="calculator" size={18} color={SemanticColors.errands} />
             <Text style={s.estimateLabel}>Estimated Total</Text>
           </View>
-          <Text style={[s.estimateValue, { color: SemanticColors.errands }]}>
-            ${calculateEstimate().toFixed(2)}
+          <View style={s.estimateRow}>
+            <Text style={[s.estimateValue, { color: SemanticColors.errands }]}>
+              ${estimate.toFixed(2)}
+            </Text>
+            <Text style={[s.estimateRange, { color: service.color }]}>
+              {getPriceRange(service)}
+            </Text>
+          </View>
+          <Text style={s.estimateHint}>
+            {service.pricingModel === 'hourly'
+              ? `Based on ~${resolveHours()} hour(s) at ${getPriceRange(service)}. Final price confirmed after task review.`
+              : 'Final price confirmed after task review.'}
           </Text>
-          <Text style={s.estimateHint}>Final price confirmed after task review</Text>
         </View>
 
-        <View style={{ height: Spacing.xxl }} />
+        <View style={{ height: Spacing.xxxl }} />
       </ScrollView>
 
       <View style={s.ctaWrap}>
+        <TouchableOpacity style={s.ctaSecondaryBtn} activeOpacity={0.8} onPress={handleAddToCart}>
+          <Icon name="cart" size={18} color={SemanticColors.errands} />
+          <Text style={s.ctaSecondaryText}>Add to Cart · ${calculateEstimate().toFixed(2)}</Text>
+        </TouchableOpacity>
         <TouchableOpacity
           style={[s.ctaBtn, { backgroundColor: SemanticColors.errands }]}
           activeOpacity={0.8}
@@ -780,6 +992,28 @@ const s = StyleSheet.create({
     marginTop: Spacing.xxs,
     lineHeight: 18,
   },
+  infoMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: Spacing.s,
+    marginTop: Spacing.s,
+  },
+  infoMetaItem: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  infoMetaText: { ...Typography.caption1, fontWeight: '600', color: Colors.textSecondary },
+  infoMetaSub: { ...Typography.caption2, color: Colors.textTertiary },
+  metaDot: { width: 3, height: 3, borderRadius: 2, backgroundColor: Colors.border },
+  reqRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs, marginTop: Spacing.s },
+  reqChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: Spacing.s,
+    paddingVertical: 3,
+    borderRadius: BorderRadius.full,
+    backgroundColor: Colors.surfaceSecondary,
+  },
+  reqChipText: { ...Typography.caption2, fontSize: 10, fontWeight: '700' },
   priceCard: {
     backgroundColor: Colors.surface,
     borderRadius: BorderRadius.m,
@@ -841,6 +1075,82 @@ const s = StyleSheet.create({
     borderColor: Colors.border,
     ...Shadow.xs,
   },
+  formSection: { marginBottom: Spacing.l },
+  formSectionHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.s,
+    marginBottom: Spacing.ms,
+  },
+  formSectionIcon: {
+    width: 26,
+    height: 26,
+    borderRadius: BorderRadius.full,
+    backgroundColor: SemanticColors.errandsLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  formSectionTitle: {
+    ...Typography.subhead,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    fontSize: 12,
+  },
+  budgetCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.m,
+    padding: Spacing.m,
+    marginBottom: Spacing.m,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    ...Shadow.xs,
+  },
+  budgetHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.s,
+    marginBottom: Spacing.s,
+  },
+  budgetHint: { ...Typography.caption1, color: Colors.textTertiary, marginBottom: Spacing.s },
+  budgetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.surfaceSecondary,
+    borderRadius: BorderRadius.m,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    paddingHorizontal: Spacing.m,
+    height: 52,
+  },
+  budgetCurrency: {
+    ...Typography.title2,
+    fontWeight: '800',
+    color: Colors.textPrimary,
+    marginRight: Spacing.s,
+  },
+  budgetInput: { flex: 1, ...Typography.title2, fontWeight: '700', color: Colors.textPrimary },
+  budgetUnit: { ...Typography.caption1, color: Colors.textTertiary, fontWeight: '600' },
+  optionsCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.m,
+    padding: Spacing.m,
+    marginBottom: Spacing.m,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    ...Shadow.xs,
+  },
+  optionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.m,
+    paddingVertical: Spacing.ms,
+  },
+  optionLabel: { ...Typography.subhead, fontWeight: '600', color: Colors.textPrimary },
+  optionDesc: { ...Typography.caption1, color: Colors.textTertiary, marginTop: 1 },
+  estimateRow: { flexDirection: 'row', alignItems: 'baseline', gap: Spacing.s },
+  estimateRange: { ...Typography.caption1, fontWeight: '700' },
   fieldGroup: { marginBottom: Spacing.l },
   fieldLabel: {
     ...Typography.subhead,
@@ -1010,6 +1320,23 @@ const s = StyleSheet.create({
     ...Shadow.md,
   },
   ctaBtnText: { ...Typography.subhead, fontWeight: '700', color: Colors.white },
+  ctaSecondaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: 52,
+    borderRadius: BorderRadius.m,
+    gap: Spacing.s,
+    borderWidth: 1.5,
+    borderColor: SemanticColors.errands,
+    backgroundColor: Colors.surface,
+    marginBottom: Spacing.m,
+  },
+  ctaSecondaryText: {
+    ...Typography.subhead,
+    fontWeight: '700',
+    color: SemanticColors.errands,
+  },
   modalOverlay: { flex: 1, backgroundColor: Colors.overlay, justifyContent: 'flex-end' },
   modalSheet: {
     backgroundColor: Colors.surface,

@@ -86,15 +86,6 @@ const ALL_ROLE_CARDS: RoleCard[] = [
     metricLabel: 'Tasks',
   },
   {
-    id: 'business_provider',
-    label: 'Business Provider',
-    icon: 'briefcase',
-    color: '#004D40',
-    description: 'List services for businesses',
-    metricValue: '14',
-    metricLabel: 'Clients',
-  },
-  {
     id: 'worker',
     label: 'Worker',
     icon: 'hardware-chip',
@@ -116,7 +107,6 @@ const ROLE_ROUTES: Record<UserRole, string> = {
   shop: '/provider/shop-dashboard',
   tasker: '/provider/tasker-dashboard',
   vendor: '/provider/vendor-dashboard',
-  business_provider: '/provider/business-provider-dashboard',
   worker: '/provider/worker-dashboard',
   admin: '/admin',
   support: '/support',
@@ -396,9 +386,7 @@ export default function ProfileScreen() {
                           size={20}
                           color={isActive ? role.color : Colors.textSecondary}
                           family={
-                            role.id === 'vendor' ||
-                            role.id === 'business_provider' ||
-                            role.id === 'worker'
+                            role.id === 'vendor' || role.id === 'worker'
                               ? 'material-community'
                               : 'ionicons'
                           }

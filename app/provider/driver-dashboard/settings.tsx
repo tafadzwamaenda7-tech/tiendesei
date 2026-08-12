@@ -8,20 +8,31 @@ import {
   SafeAreaView,
   Switch,
 } from 'react-native';
-import { useRouter } from 'expo-router';
 import { useSafeBack } from '../../../src/utils/navigation';
 import { Colors } from '../../../src/theme/colors';
 import { Typography } from '../../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../../src/theme/spacing';
 import { Icon } from '../../../src/components/Icon';
+import { useApp } from '../../../src/store/AppContext';
 
 export default function DriverSettingsScreen() {
-  const router = useRouter();
   const safeBack = useSafeBack();
+  const { user, addDriverAvailability, ridePreferences, setRidePreferences } = useApp();
   const [available, setAvailable] = useState(true);
   const [autoAccept, setAutoAccept] = useState(false);
-  const [quietRide, setQuietRide] = useState(false);
+  const [quietRide, setQuietRide] = useState(ridePreferences.quietRide);
   const [petFriendly, setPetFriendly] = useState(false);
+
+  const persistAvailability = () => {
+    addDriverAvailability({
+      id: `DAVL-${Date.now()}`,
+      driverId: user.id,
+      days: [1, 2, 3, 4, 5, 6],
+      startTime: '09:00',
+      endTime: '18:00',
+      routes: [],
+    });
+  };
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: Colors.background }}>
@@ -42,7 +53,10 @@ export default function DriverSettingsScreen() {
             icon="power"
             label="Available for rides"
             value={available}
-            onChange={setAvailable}
+            onChange={(v) => {
+              setAvailable(v);
+              persistAvailability();
+            }}
           />
           <ToggleRow
             icon="flash"
@@ -58,7 +72,10 @@ export default function DriverSettingsScreen() {
             icon="volume-mute"
             label="Quiet ride mode"
             value={quietRide}
-            onChange={setQuietRide}
+            onChange={(v) => {
+              setQuietRide(v);
+              setRidePreferences({ ...ridePreferences, quietRide: v });
+            }}
           />
           <ToggleRow
             icon="paw"

@@ -8,6 +8,7 @@ import {
   StyleSheet,
   Modal,
   FlatList,
+  Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -262,11 +263,13 @@ export default function AdminDashboard() {
     sobrietyChecks,
     clearDriverBlock,
     penalizeDriverPermanently,
+    reportDriverForIntoxication,
   } = useApp();
   const router = useRouter();
   const safeBack = useSafeBack();
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [selectedDispute, setSelectedDispute] = useState<(typeof DISPUTES)[0] | null>(null);
+  const [selectedUser, setSelectedUser] = useState<(typeof USERS)[0] | null>(null);
   const [showPromoModal, setShowPromoModal] = useState(false);
   const [userSearch, setUserSearch] = useState('');
   const [users, setUsers] = useState(USERS);
@@ -613,7 +616,7 @@ export default function AdminDashboard() {
                       variant="ghost"
                       size="small"
                       fullWidth={false}
-                      onPress={() => {}}
+                      onPress={() => setSelectedUser(u)}
                     />
                   </View>
                 </View>
@@ -851,7 +854,14 @@ export default function AdminDashboard() {
                       variant="outline"
                       size="small"
                       fullWidth={false}
-                      onPress={() => {}}
+                      onPress={() =>
+                        reportDriverForIntoxication(
+                          driverVerification.driverId,
+                          driverVerification.driverName,
+                          user.name,
+                          'Admin-initiated investigation'
+                        )
+                      }
                     />
                     <Button
                       title="Clear Block"
@@ -1128,6 +1138,70 @@ export default function AdminDashboard() {
           </View>
         </Modal>
 
+        <Modal visible={!!selectedUser} animationType="slide" transparent>
+          <View style={s.modalOverlay}>
+            <View style={s.modalContent}>
+              {selectedUser && (
+                <>
+                  <View style={s.modalHeader}>
+                    <TouchableOpacity onPress={() => setSelectedUser(null)} activeOpacity={0.7}>
+                      <Icon name="close" size={24} color={Colors.textPrimary} />
+                    </TouchableOpacity>
+                    <Text style={s.modalTitle}>User Profile</Text>
+                    <StatusBadge
+                      status={selectedUser.status === 'frozen' ? 'inactive' : 'active'}
+                    />
+                  </View>
+                  <View style={s.modalBody}>
+                    <View style={s.userDetailCard}>
+                      <View style={s.userDetailAvatar}>
+                        <Text style={s.userDetailAvatarText}>{selectedUser.name.charAt(0)}</Text>
+                      </View>
+                      <View style={s.userDetailInfo}>
+                        <Text style={s.userDetailName}>{selectedUser.name}</Text>
+                        <View style={s.typeBadge}>
+                          <Text style={s.typeBadgeText}>{selectedUser.type}</Text>
+                        </View>
+                      </View>
+                    </View>
+                    <Text style={s.modalLabel}>User ID</Text>
+                    <Text style={s.modalValue}>{selectedUser.id}</Text>
+                    <Text style={s.modalLabel}>Email</Text>
+                    <Text style={s.modalValue}>{selectedUser.email}</Text>
+                    <Text style={s.modalLabel}>Phone</Text>
+                    <Text style={s.modalValue}>{selectedUser.phone}</Text>
+                    <Text style={s.modalLabel}>KYC Tier</Text>
+                    <Text style={s.modalValue}>{selectedUser.kycTier}</Text>
+                    <Text style={s.modalLabel}>Total Spent</Text>
+                    <Text style={s.modalValue}>${selectedUser.totalSpent.toLocaleString()}</Text>
+                    <Text style={s.modalLabel}>Last Active</Text>
+                    <Text style={s.modalValue}>{selectedUser.lastActive}</Text>
+                  </View>
+                  <View style={s.modalActions}>
+                    <Button
+                      title={selectedUser.status === 'frozen' ? 'Unfreeze' : 'Freeze'}
+                      variant={selectedUser.status === 'frozen' ? 'primary' : 'danger'}
+                      fullWidth={false}
+                      onPress={() => {
+                        handleFreezeUser(selectedUser.id);
+                        setSelectedUser(null);
+                      }}
+                    />
+                    <Button
+                      title="Call"
+                      variant="outline"
+                      fullWidth={false}
+                      onPress={() =>
+                        Linking.openURL(`tel:${selectedUser.phone.replace(/\s/g, '')}`)
+                      }
+                    />
+                  </View>
+                </>
+              )}
+            </View>
+          </View>
+        </Modal>
+
         <Modal visible={showPromoModal} animationType="slide" transparent>
           <View style={s.modalOverlay}>
             <View style={s.modalContent}>
@@ -1358,6 +1432,26 @@ const s = StyleSheet.create({
   userEmail: { ...Typography.caption1, color: Colors.textTertiary },
   userMeta: { flexDirection: 'row', alignItems: 'center', gap: Spacing.s, marginBottom: Spacing.s },
   userMetaText: { ...Typography.caption1, color: Colors.textTertiary },
+  userDetailCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.m,
+    backgroundColor: Colors.surfaceSecondary,
+    borderRadius: BorderRadius.m,
+    padding: Spacing.m,
+    marginBottom: Spacing.m,
+  },
+  userDetailAvatar: {
+    width: 48,
+    height: 48,
+    borderRadius: BorderRadius.xl,
+    backgroundColor: Colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  userDetailAvatarText: { ...Typography.title1, color: Colors.white, fontWeight: '700' },
+  userDetailInfo: { flex: 1, gap: Spacing.xs },
+  userDetailName: { ...Typography.callout, color: Colors.textPrimary, fontWeight: '700' },
   typeBadge: {
     backgroundColor: Colors.primarySurface,
     paddingHorizontal: Spacing.s,

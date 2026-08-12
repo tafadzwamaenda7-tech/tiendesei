@@ -12,91 +12,84 @@ import { StatusBadge } from '../../../src/components/Badge';
 import Colors, { SemanticColors } from '../../../src/theme/colors';
 import { useApp } from '../../../src/store/AppContext';
 import { RoleSwitcher } from '../../../src/components/RoleSwitcher';
-import { useDemoStore } from '../../../src/store/demoStore';
-import type { Task, Tasker } from '../../../src/types';
+import type { ErrandTask, TaskStatus } from '../../../src/types';
 
-const activeTasks = [
-  { id: '#TSK-298', title: 'Furniture Assembly', client: 'Peter M.', progress: 60, eta: '45 min' },
-  {
-    id: '#TSK-297',
-    title: 'Garden Maintenance',
-    client: 'Linda T.',
-    progress: 30,
-    eta: '1 hr 20 min',
-  },
-];
+const ACTIVE_STATUSES: TaskStatus[] = ['accepted', 'en_route', 'checked_in', 'in_progress'];
 
-const availableTasks = [
-  {
-    id: '#TSK-301',
-    title: 'House Cleaning',
-    client: 'Grace N.',
-    location: 'Borrowdale',
-    earnings: '$25',
-    distance: '3.2 km',
-    urgency: 'High',
-  },
-  {
-    id: '#TSK-302',
-    title: 'Grocery Delivery',
-    client: 'James K.',
-    location: 'Avondale',
-    earnings: '$15',
-    distance: '1.8 km',
-    urgency: 'Normal',
-  },
-  {
-    id: '#TSK-303',
-    title: 'Plumbing Repair',
-    client: 'Mary S.',
-    location: 'Greendale',
-    earnings: '$45',
-    distance: '4.5 km',
-    urgency: 'High',
-  },
-];
+const TASK_PROGRESS: Record<TaskStatus, number> = {
+  posted: 0,
+  accepted: 20,
+  en_route: 40,
+  checked_in: 60,
+  in_progress: 80,
+  completed: 100,
+  cancelled: 0,
+};
 
-const earningsHistory = [
-  { date: 'Today', amount: '$185', tasks: 4 },
-  { date: 'Yesterday', amount: '$210', tasks: 5 },
-  { date: 'Jul 23', amount: '$165', tasks: 3 },
-];
+const NEXT_STATUS: Partial<Record<TaskStatus, TaskStatus>> = {
+  accepted: 'en_route',
+  en_route: 'checked_in',
+  checked_in: 'in_progress',
+  in_progress: 'completed',
+};
+
+const TASKER_ID = 'tsk_001';
 
 export default function TaskerDashboard() {
   const router = useRouter();
   const safeBack = useSafeBack();
-  const { user } = useApp();
-  const { state, updateTaskStatus, createTask } = useDemoStore();
-  
-  // Get task data from store
-  const tasksFromStore = state.tasks || [];
-  const activeTasksData = tasksFromStore.filter((t: Task) => ['in_progress', 'assigned'].includes(t.status));
-  const availableTasksData = tasksFromStore.filter((t: Task) => t.status === 'posted');
-  
-  const [tasks, setTasks] = useState<Task[]>(activeTasksData);
-  const [nearbyTasks, setNearbyTasks] = useState<Task[]>(availableTasksData);
+  const { user, errandsTasks, errandsHistory, updateErrandsTask, acceptErrandsTask } = useApp();
   const [loading, setLoading] = useState(true);
+
+  const activeTasks = errandsTasks.filter((t) => ACTIVE_STATUSES.includes(t.status));
+  const availableTasks = errandsTasks.filter((t) => t.status === 'posted');
+
+  const historyRows = (() => {
+    const rows: Record<string, { tasks: number; amount: number }> = {};
+    errandsHistory
+      .filter((h) => h.status === 'completed')
+      .forEach((h) => {
+        const key = h.date;
+        rows[key] = rows[key] || { tasks: 0, amount: 0 };
+        rows[key].tasks += 1;
+        rows[key].amount += h.amount * 0.9;
+      });
+    errandsTasks
+      .filter((t) => t.status === 'completed')
+      .forEach((t) => {
+        const d = new Date(t.completedAt ?? t.updatedAt);
+        const key =
+          d.toLocaleDateString('en-US') === new Date().toLocaleDateString('en-US')
+            ? 'Today'
+            : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        rows[key] = rows[key] || { tasks: 0, amount: 0 };
+        rows[key].tasks += 1;
+        rows[key].amount += t.estimate * 0.9;
+      });
+    return Object.entries(rows)
+      .map(([date, v]) => ({ date, ...v }))
+      .slice(0, 3);
+  })();
+
+  const totalEarnings = historyRows.reduce((sum, r) => sum + r.amount, 0);
+
+  const ratings = errandsHistory.filter((h) => h.taskerRating).map((h) => h.taskerRating as number);
+  const avgRating = ratings.length ? ratings.reduce((a, b) => a + b, 0) / ratings.length : 0;
 
   useEffect(() => {
     const timer = setTimeout(() => setLoading(false), 600);
     return () => clearTimeout(timer);
   }, []);
 
-  const handleUpdateTaskStatus = async (taskId: string) => {
-    const task = tasks.find(t => t.id === taskId);
-    if (!task) return;
-    
-    const newProgress = Math.min(task.progress + 10, 100);
-    const newStatus = newProgress >= 100 ? 'completed' : 'in_progress';
-    
-    await updateTaskStatus(taskId, newStatus);
-    setTasks(prev => prev.map(t => t.id === taskId ? { ...t, progress: newProgress } : t).filter(t => t.progress < 100));
+  const handleUpdateTaskStatus = (taskId: string) => {
+    const task = activeTasks.find((t) => t.id === taskId);
+    if (!task || task.status === 'completed') return;
+    const next = NEXT_STATUS[task.status] ?? 'completed';
+    updateErrandsTask(taskId, { status: next });
   };
 
-  const handleAcceptTask = async (task: Task) => {
-    await updateTaskStatus(task.id, 'assigned');
-    setNearbyTasks(prev => prev.filter(t => t.id !== task.id));
-    setTasks(prev => [...prev, { ...task, status: 'in_progress', progress: 0 }]);
+  const handleAcceptTask = (task: ErrandTask) => {
+    acceptErrandsTask(task.id, TASKER_ID, 'Sarah T.', 4.9);
   };
 
   if (loading) {
@@ -174,40 +167,40 @@ export default function TaskerDashboard() {
               <View style={[s.statIconCircle, { backgroundColor: Colors.infoLight }]}>
                 <Icon name="clipboard" size={18} color={Colors.info} />
               </View>
-              <Text style={s.statAmount}>2</Text>
+              <Text style={s.statAmount}>{activeTasks.length}</Text>
               <Text style={s.statLabel}>Active Tasks</Text>
             </View>
             <View style={s.statCard}>
               <View style={[s.statIconCircle, { backgroundColor: Colors.successLight }]}>
                 <Icon name="cash" size={18} color={Colors.success} />
               </View>
-              <Text style={s.statAmount}>$185</Text>
-              <Text style={s.statLabel}>Today's Earnings</Text>
+              <Text style={s.statAmount}>${totalEarnings.toFixed(0)}</Text>
+              <Text style={s.statLabel}>Total Earnings</Text>
             </View>
             <View style={s.statCard}>
               <View style={[s.statIconCircle, { backgroundColor: Colors.warningLight }]}>
                 <Icon name="star" size={18} color={Colors.warning} />
               </View>
-              <Text style={s.statAmount}>4.9</Text>
+              <Text style={s.statAmount}>{avgRating.toFixed(1)}</Text>
               <Text style={s.statLabel}>Rating</Text>
             </View>
           </View>
         </View>
 
-        {tasks.length > 0 && (
+        {activeTasks.length > 0 && (
           <View style={s.section}>
             <Text style={s.sectionTitle}>Active Tasks</Text>
-            {tasks.map((task, i) => (
+            {activeTasks.map((task) => (
               <View key={task.id} style={s.card}>
                 <View style={[s.cardAccent, { backgroundColor: SemanticColors.errands }]} />
                 <View style={s.activeTop}>
                   <View>
                     <Text style={s.activeTitle}>{task.title}</Text>
-                    <Text style={s.activeClient}>Client: {task.clientName || task.user?.name || 'Client'}</Text>
+                    <Text style={s.activeClient}>Client: {task.location || 'Client'}</Text>
                   </View>
                   <View style={s.etaBadge}>
                     <Icon name="time" size={14} color={Colors.warning} />
-                    <Text style={s.etaText}>{task.estimatedDuration || '30 min'}</Text>
+                    <Text style={s.etaText}>{task.duration} hr</Text>
                   </View>
                 </View>
                 <View style={s.progressTrack}>
@@ -215,14 +208,14 @@ export default function TaskerDashboard() {
                     style={[
                       s.progressFill,
                       {
-                        width: `${task.progress || 0}%` as any,
+                        width: `${TASK_PROGRESS[task.status] || 0}%` as any,
                         backgroundColor: SemanticColors.errands,
                       },
                     ]}
                   />
                 </View>
                 <View style={s.activeBottom}>
-                  <Text style={s.progressLabel}>{task.progress || 0}% Complete</Text>
+                  <Text style={s.progressLabel}>{TASK_PROGRESS[task.status] || 0}% Complete</Text>
                   <Button
                     title="Update Status"
                     variant="outline"
@@ -239,38 +232,40 @@ export default function TaskerDashboard() {
         <View style={s.section}>
           <View style={s.sectionHeader}>
             <Text style={s.sectionTitle}>Nearby Tasks</Text>
-            <TouchableOpacity onPress={() => router.push('/provider/tasker-dashboard/tasks' as any)}>
+            <TouchableOpacity
+              onPress={() => router.push('/provider/tasker-dashboard/tasks' as any)}
+            >
               <Text style={s.seeAll}>See All</Text>
             </TouchableOpacity>
           </View>
-          {nearbyTasks.length === 0 ? (
+          {availableTasks.length === 0 ? (
             <View style={[s.card, s.emptyState]}>
               <Icon name="clipboard-outline" size={48} color={Colors.textTertiary} />
               <Text style={s.emptyTitle}>No Available Tasks</Text>
-              <Text style={s.emptySubtitle}>Check back later for new task opportunities in your area.</Text>
+              <Text style={s.emptySubtitle}>
+                Check back later for new task opportunities in your area.
+              </Text>
             </View>
           ) : (
-            nearbyTasks.map((task) => (
+            availableTasks.map((task) => (
               <View key={task.id} style={s.card}>
                 <View style={[s.cardAccent, { backgroundColor: SemanticColors.errands }]} />
                 <View style={s.taskTop}>
                   <View>
                     <Text style={s.taskTitle}>{task.title}</Text>
-                    <Text style={s.taskClient}>{task.clientName || task.user?.name || 'Client'}</Text>
+                    <Text style={s.taskClient}>{task.location || 'Client'}</Text>
                   </View>
-                  <StatusBadge status={task.priority === 'high' ? 'urgent' : 'posted'} />
+                  <StatusBadge status="posted" />
                 </View>
                 <View style={s.taskMeta}>
                   <View style={s.taskMetaItem}>
                     <Icon name="location" size={14} color={Colors.textTertiary} />
-                    <Text style={s.taskMetaText}>{task.location?.address || task.location || 'Location TBD'}</Text>
+                    <Text style={s.taskMetaText}>{task.location || 'Location TBD'}</Text>
                   </View>
-                  {task.estimatedDistance && (
-                    <View style={s.taskMetaItem}>
-                      <Icon name="navigate" size={14} color={Colors.textTertiary} />
-                      <Text style={s.taskMetaText}>{task.estimatedDistance}</Text>
-                    </View>
-                  )}
+                  <View style={s.taskMetaItem}>
+                    <Icon name="time" size={14} color={Colors.textTertiary} />
+                    <Text style={s.taskMetaText}>{task.duration} hr</Text>
+                  </View>
                 </View>
                 <View style={s.taskBottom}>
                   <Text style={s.taskEarnings}>${(task.budget || 0).toFixed(2)}</Text>
@@ -290,18 +285,22 @@ export default function TaskerDashboard() {
         <View style={s.section}>
           <Text style={s.sectionTitle}>Earnings History</Text>
           <View style={s.card}>
-            {earningsHistory.map((entry, i) => (
-              <View
-                key={i}
-                style={[s.historyRow, i < earningsHistory.length - 1 && s.historyRowBorder]}
-              >
-                <View>
-                  <Text style={s.historyDate}>{entry.date}</Text>
-                  <Text style={s.historyTasks}>{entry.tasks} tasks completed</Text>
+            {historyRows.length === 0 ? (
+              <Text style={s.emptySubtitle}>No earnings yet — accept a task to get started</Text>
+            ) : (
+              historyRows.map((entry, i) => (
+                <View
+                  key={entry.date}
+                  style={[s.historyRow, i < historyRows.length - 1 && s.historyRowBorder]}
+                >
+                  <View>
+                    <Text style={s.historyDate}>{entry.date}</Text>
+                    <Text style={s.historyTasks}>{entry.tasks} tasks completed</Text>
+                  </View>
+                  <Text style={s.historyAmount}>${entry.amount.toFixed(0)}</Text>
                 </View>
-                <Text style={s.historyAmount}>{entry.amount}</Text>
-              </View>
-            ))}
+              ))
+            )}
           </View>
         </View>
 

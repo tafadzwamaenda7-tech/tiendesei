@@ -18,6 +18,9 @@ import { Spacing, BorderRadius, Shadow } from '../../src/theme/spacing';
 import { Icon } from '../../src/components/Icon';
 import { SkeletonLoader, SkeletonCard } from '../../src/components/SkeletonLoader';
 import { useApp, CANCEL_REASONS, FEEDBACK_CATEGORIES } from '../../src/store/AppContext';
+import { USE_NATIVE_DRIVER } from '../../src/utils/animations';
+import { QRCode } from '../../src/components/QRCode';
+import { issueRideQrToken, verifyRideQrToken, RideQrPayload } from '../../src/services/rideEngine';
 
 const MOCK_CHAT = [
   { id: '1', fromDriver: true, text: "Hi, I'm on my way to you now.", time: '2:34 PM' },
@@ -39,6 +42,8 @@ const TIP_OPTIONS = [
 
 const WAIT_LIMIT_SEC = 120;
 
+const QR_TTL_SEC = 300;
+
 export default function ActiveRideScreen() {
   const router = useRouter();
   const safeBack = useSafeBack();
@@ -50,6 +55,11 @@ export default function ActiveRideScreen() {
     deductFromWallet,
     addRideToHistory,
     addQuickRebook,
+    rideHistory,
+    releaseRideEscrow,
+    geofence,
+    syncQueue,
+    lastSyncAt,
   } = useApp();
   const [loading, setLoading] = useState(true);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
@@ -72,6 +82,9 @@ export default function ActiveRideScreen() {
   const [showCancelReasons, setShowCancelReasons] = useState(false);
   const [selectedFeedback, setSelectedFeedback] = useState<string[]>([]);
   const [showFeedback, setShowFeedback] = useState(false);
+  const [qrPayload, setQrPayload] = useState<RideQrPayload | null>(null);
+  const [qrError, setQrError] = useState<string | null>(null);
+  const [qrSecondsLeft, setQrSecondsLeft] = useState(QR_TTL_SEC);
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const etaTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const driverTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -80,18 +93,29 @@ export default function ActiveRideScreen() {
   const callTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const ride = activeRide;
+  const pastRide = ride ? null : rideHistory.find((r) => r.id === id);
   const etaMin = Math.floor(Math.max(0, etaSeconds) / 60);
   const etaSec = Math.max(0, etaSeconds) % 60;
 
   useEffect(() => {
-    if (!ride) router.replace('/');
-  }, [ride]);
+    if (!ride && !pastRide) router.replace('/');
+  }, [ride, pastRide]);
 
   useEffect(() => {
     if (ride) setStatus(ride.status);
   }, [ride?.status]);
 
   useEffect(() => {
+    if (status !== 'accepted' && status !== 'payment_escrow_held') return;
+    const timer = setTimeout(() => {
+      setStatus('en_route');
+      updateRideStatus('en_route');
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [status, updateRideStatus]);
+
+  useEffect(() => {
+    if (!ride) return;
     if (status !== 'en_route' && status !== 'in_progress') return;
     etaTimerRef.current = setInterval(() => {
       setEtaSeconds((prev) => {
@@ -110,6 +134,7 @@ export default function ActiveRideScreen() {
   }, [status]);
 
   useEffect(() => {
+    if (!ride) return;
     if (status === 'completed' || status === 'canceled') return;
     driverTimerRef.current = setInterval(() => {
       setDriverPos((prev) => ({
@@ -123,6 +148,7 @@ export default function ActiveRideScreen() {
   }, [status]);
 
   useEffect(() => {
+    if (!ride) return;
     if (status !== 'en_route' && status !== 'in_progress') return;
     deviationTimerRef.current = setTimeout(
       () => {
@@ -138,12 +164,57 @@ export default function ActiveRideScreen() {
     };
   }, [status]);
 
+  const handleQrTimeout = useCallback(() => {
+    if (ride?.escrowStatus === 'held') releaseRideEscrow();
+    addRideToHistory({
+      id: ride?.id || `RIDE-${Date.now()}`,
+      route: `${ride?.pickup || 'Pickup'} → ${ride?.dropoff || 'Dropoff'}`,
+      pickup: ride?.pickup || '',
+      dropoff: ride?.dropoff || '',
+      date: new Date().toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      }),
+      amount: { usd: 2.0, zig: 72 },
+      status: 'canceled',
+      driver: ride?.driver?.name || null,
+      driverVehicle: ride?.driver?.vehicle,
+      driverPlate: ride?.driver?.plate,
+      driverRating: ride?.driver?.rating,
+      driverRides: ride?.driver?.rides,
+      driverPhone: ride?.driver?.phone,
+      duration: 0,
+      distance: ride?.distanceKm || 0,
+    });
+    updateRideStatus('canceled');
+    Alert.alert(
+      'Ride Auto-Canceled',
+      'The driver could not scan your QR within 5 minutes — the cancellation fee was retained in escrow.',
+      [
+        {
+          text: 'OK',
+          onPress: () => {
+            clearActiveRide();
+            router.replace('/');
+          },
+        },
+      ]
+    );
+  }, [ride, releaseRideEscrow, addRideToHistory, updateRideStatus, clearActiveRide, router]);
+
   useEffect(() => {
+    if (!ride) return;
     if (status !== 'arrived') {
       if (waitTimerRef.current) clearInterval(waitTimerRef.current);
       return;
     }
     setWaitTimer(0);
+    if (!qrPayload) {
+      setQrPayload(issueRideQrToken(ride.id, 'arrived_handshake'));
+      setQrSecondsLeft(QR_TTL_SEC);
+      setQrError(null);
+    }
     waitTimerRef.current = setInterval(() => {
       setWaitTimer((prev) => {
         if (prev >= WAIT_LIMIT_SEC) {
@@ -157,9 +228,21 @@ export default function ActiveRideScreen() {
         return prev + 1;
       });
     }, 1000);
+    const qrTimer = setInterval(() => {
+      setQrSecondsLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(qrTimer);
+          handleQrTimeout();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
     return () => {
       if (waitTimerRef.current) clearInterval(waitTimerRef.current);
+      clearInterval(qrTimer);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status]);
 
   useEffect(() => {
@@ -177,8 +260,16 @@ export default function ActiveRideScreen() {
   useEffect(() => {
     const anim = Animated.loop(
       Animated.sequence([
-        Animated.timing(pulseAnim, { toValue: 0.4, duration: 1000, useNativeDriver: true }),
-        Animated.timing(pulseAnim, { toValue: 1, duration: 1000, useNativeDriver: true }),
+        Animated.timing(pulseAnim, {
+          toValue: 0.4,
+          duration: 1000,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 1000,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
       ])
     );
     anim.start();
@@ -201,16 +292,53 @@ export default function ActiveRideScreen() {
   }, []);
 
   const handleStartRide = useCallback(() => {
-    setStatus('in_progress');
-    updateRideStatus('in_progress');
-    setEtaSeconds(120);
-  }, []);
+    const res = qrPayload
+      ? verifyRideQrToken(JSON.stringify(qrPayload), {
+          rideId: ride?.id ?? '',
+          purpose: 'arrived_handshake',
+        })
+      : null;
+    if (!res?.valid) {
+      setQrError(
+        res?.reason === 'expired'
+          ? 'QR expired — driver could not verify your location'
+          : 'Driver must scan your QR to start'
+      );
+      return;
+    }
+    setQrError(null);
+    setStatus('qr_handoff_verifying');
+    updateRideStatus('qr_handoff_verifying');
+    setTimeout(() => {
+      setStatus('in_progress');
+      updateRideStatus('in_progress');
+      setQrPayload(issueRideQrToken(ride?.id ?? '', 'completed_handoff'));
+      setQrSecondsLeft(QR_TTL_SEC);
+      setEtaSeconds(120);
+    }, 800);
+  }, [qrPayload, ride, updateRideStatus]);
 
-  const handleComplete = useCallback(() => {
+  const handleHandoffScanned = useCallback(() => {
+    const res = qrPayload
+      ? verifyRideQrToken(JSON.stringify(qrPayload), {
+          rideId: ride?.id ?? '',
+          purpose: 'completed_handoff',
+        })
+      : null;
+    if (!res?.valid) {
+      setQrError(
+        res?.reason === 'expired'
+          ? 'QR expired — handoff could not be verified'
+          : 'Driver must scan your QR to complete'
+      );
+      return;
+    }
+    setQrError(null);
     if (etaTimerRef.current) clearInterval(etaTimerRef.current);
     if (driverTimerRef.current) clearInterval(driverTimerRef.current);
     if (waitTimerRef.current) clearInterval(waitTimerRef.current);
     const fare = ride?.fare ?? { usd: 5.0, zig: 180 };
+    releaseRideEscrow();
     deductFromWallet(fare);
     const entry = {
       id: ride?.id || `RIDE-${Date.now()}`,
@@ -225,6 +353,11 @@ export default function ActiveRideScreen() {
       amount: fare,
       status: 'completed' as const,
       driver: ride?.driver?.name || null,
+      driverVehicle: ride?.driver?.vehicle,
+      driverPlate: ride?.driver?.plate,
+      driverRating: ride?.driver?.rating,
+      driverRides: ride?.driver?.rides,
+      driverPhone: ride?.driver?.phone,
       duration: Math.round((ride?.etaSeconds || 180) / 60),
       distance: ride?.distanceKm || 0,
     };
@@ -233,7 +366,20 @@ export default function ActiveRideScreen() {
     updateRideStatus('completed');
     setStatus('completed');
     setShowRating(true);
-  }, [ride, deductFromWallet, addRideToHistory, addQuickRebook, updateRideStatus]);
+  }, [
+    qrPayload,
+    ride,
+    releaseRideEscrow,
+    deductFromWallet,
+    addRideToHistory,
+    addQuickRebook,
+    updateRideStatus,
+  ]);
+
+  const handleComplete = useCallback(() => {
+    setStatus('qr_handoff_verifying');
+    updateRideStatus('qr_handoff_verifying');
+  }, [updateRideStatus]);
 
   const handleSubmitRating = useCallback(() => {
     const tipText = tipAmount > 0 ? `\n$${tipAmount.toFixed(2)} tip added.` : '';
@@ -277,13 +423,24 @@ export default function ActiveRideScreen() {
       amount: cancelFee,
       status: 'canceled',
       driver: ride?.driver?.name || null,
+      driverVehicle: ride?.driver?.vehicle,
+      driverPlate: ride?.driver?.plate,
+      driverRating: ride?.driver?.rating,
+      driverRides: ride?.driver?.rides,
+      driverPhone: ride?.driver?.phone,
       duration: 0,
       distance: 0,
     });
-    deductFromWallet(cancelFee);
+    if (ride?.escrowStatus === 'held') {
+      releaseRideEscrow();
+    } else {
+      deductFromWallet(cancelFee);
+    }
     Alert.alert(
       'Ride Canceled',
-      `A cancellation fee of $${cancelFee.usd.toFixed(2)} has been charged.`,
+      ride?.escrowStatus === 'held'
+        ? `Your fare was already held in escrow — the $${cancelFee.usd.toFixed(2)} cancellation fee is retained there.`
+        : `A cancellation fee of $${cancelFee.usd.toFixed(2)} has been charged.`,
       [
         {
           text: 'OK',
@@ -294,7 +451,15 @@ export default function ActiveRideScreen() {
         },
       ]
     );
-  }, [ride, deductFromWallet, addRideToHistory, clearActiveRide, router, cancelReason]);
+  }, [
+    ride,
+    releaseRideEscrow,
+    deductFromWallet,
+    addRideToHistory,
+    clearActiveRide,
+    router,
+    cancelReason,
+  ]);
 
   const handleSendChat = useCallback(() => {
     if (!chatInput.trim()) return;
@@ -356,24 +521,118 @@ export default function ActiveRideScreen() {
     );
   }
 
+  if (!ride && !pastRide) return null;
+
+  if (!ride && pastRide) {
+    return (
+      <SafeAreaView style={s.safe}>
+        <View style={s.container}>
+          <View style={[s.mapArea, { flex: 2 }]}>
+            <View style={s.mapGrid}>
+              <View style={[s.gridLine, { top: '33%' }]} />
+              <View style={[s.gridLine, { top: '66%' }]} />
+              <View style={[s.gridLineV, { left: '33%' }]} />
+              <View style={[s.gridLineV, { left: '66%' }]} />
+            </View>
+            <View style={s.mapHeader}>
+              <TouchableOpacity onPress={() => safeBack('/ride')} style={s.closeBtn}>
+                <Icon name="close" size={20} color={Colors.textPrimary} />
+              </TouchableOpacity>
+              <View style={s.mapHeaderCenter}>
+                <View style={s.liveIndicator}>
+                  <Text style={[s.liveText, { color: Colors.textTertiary }]}>Past Ride</Text>
+                </View>
+              </View>
+              <View style={{ width: 40 }} />
+            </View>
+            <View style={s.distancePill}>
+              <Icon name="navigate" size={12} color={Colors.info} />
+              <Text style={s.distanceText}>{pastRide.distance.toFixed(1)} km</Text>
+            </View>
+          </View>
+
+          <View style={s.sheet}>
+            <View style={s.dragHandle} />
+            <View style={s.statusBanner}>
+              <View style={[s.statusDot, { backgroundColor: Colors.textTertiary }]} />
+              <Text style={s.statusLabel}>
+                {pastRide.status === 'completed'
+                  ? 'Completed'
+                  : pastRide.status === 'canceled'
+                    ? 'Canceled'
+                    : 'Disputed'}
+              </Text>
+            </View>
+            <Text style={s.historyDateText}>{pastRide.date}</Text>
+
+            <View style={s.routeCard}>
+              <View style={s.routeTimeline}>
+                <View style={[s.routeTimelineDot, { backgroundColor: Colors.success }]} />
+                <View style={s.routeTimelineLine} />
+                <View style={[s.routeTimelineDot, { backgroundColor: Colors.error }]} />
+              </View>
+              <View style={s.routeTextCol}>
+                <Text style={s.routeLabel}>Pickup</Text>
+                <Text style={s.routePoint}>{pastRide.pickup}</Text>
+                <View style={{ height: Spacing.m }} />
+                <Text style={s.routeLabel}>Drop-off</Text>
+                <Text style={s.routePoint}>{pastRide.dropoff}</Text>
+              </View>
+              <View style={s.fareBadge}>
+                <Text style={s.fareBadgeText}>${pastRide.amount.usd.toFixed(2)}</Text>
+                <Text style={s.fareBadgeZig}>ZWG {pastRide.amount.zig}</Text>
+              </View>
+            </View>
+
+            <View style={s.routeCard}>
+              <View style={s.routeTextCol}>
+                <Text style={s.routeLabel}>Driver</Text>
+                <Text style={s.routePoint}>{pastRide.driver || 'Unavailable'}</Text>
+                <View style={{ height: Spacing.m }} />
+                <Text style={s.routeLabel}>Duration</Text>
+                <Text style={s.routePoint}>
+                  {pastRide.duration > 0 ? `${pastRide.duration} min` : '—'}
+                </Text>
+              </View>
+            </View>
+
+            <TouchableOpacity
+              style={s.completeBtn}
+              activeOpacity={0.8}
+              onPress={() => safeBack('/ride')}
+            >
+              <Text style={s.completeText}>Back to Rides</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   if (!ride) return null;
 
   const statusLabels: Record<string, string> =
     ride.vehicleId === 'kombi' || ride.vehicleId === 'bus'
       ? {
           searching: 'Finding your kombi...',
+          bidding: 'Drivers are bidding on your fare',
           accepted: 'Seat reserved on your kombi',
+          payment_escrow_held: 'Payment secured — fare held in escrow',
           en_route: 'Kombi is heading to your stop',
           arrived: 'Kombi has arrived!',
+          qr_handoff_verifying: 'Verifying QR handoff…',
           in_progress: 'Ride in progress',
           completed: 'Ride completed',
           canceled: 'Ride canceled',
         }
       : {
           searching: 'Finding a driver...',
+          bidding: 'Drivers are bidding on your fare',
           accepted: 'Driver accepted your ride',
+          payment_escrow_held: 'Payment secured — fare held in escrow',
           en_route: 'Driver is heading to you',
           arrived: 'Driver has arrived!',
+          qr_handoff_verifying: 'Verifying QR handoff…',
           in_progress: 'Ride in progress',
           completed: 'Ride completed',
           canceled: 'Ride canceled',
@@ -558,7 +817,10 @@ export default function ActiveRideScreen() {
   }
 
   const statusSteps = ['en_route', 'arrived', 'in_progress', 'completed'];
-  const activeStepIndex = statusSteps.indexOf(status);
+  const activeStepIndex =
+    status === 'qr_handoff_verifying'
+      ? statusSteps.indexOf('in_progress')
+      : statusSteps.indexOf(status);
 
   return (
     <SafeAreaView style={s.safe}>
@@ -751,6 +1013,23 @@ export default function ActiveRideScreen() {
             <Text style={s.statusLabel}>{statusLabels[status]}</Text>
           </View>
 
+          {geofence.nearPickup && (
+            <View style={s.geofenceBanner}>
+              <Icon name="location" size={14} color={Colors.success} />
+              <Text style={s.geofenceText}>Driver is within 500 m of your pickup</Text>
+            </View>
+          )}
+
+          <View style={s.liveSyncStrip}>
+            <Icon name="sync" size={12} color={Colors.textTertiary} />
+            <Text style={s.liveSyncText}>
+              Live sync · {syncQueue.filter((e) => !e.synced).length} pending · critical{' '}
+              {lastSyncAt.critical
+                ? `${Math.max(0, Math.round((Date.now() - lastSyncAt.critical) / 1000))}s ago`
+                : '—'}
+            </Text>
+          </View>
+
           {(status === 'en_route' || status === 'in_progress') && (
             <View style={s.etaSection}>
               <Text style={s.etaLabel}>
@@ -771,6 +1050,41 @@ export default function ActiveRideScreen() {
 
           {status === 'arrived' && (
             <>
+              <View style={s.handshakeCard}>
+                <View style={s.handshakeHeader}>
+                  <Icon name="qr-code" size={16} color={Colors.primary} />
+                  <Text style={s.handshakeTitle}>Confirm you're here</Text>
+                </View>
+                <Text style={s.handshakeHint}>
+                  Show this QR to your driver — they scan it to confirm pickup before the trip
+                  starts.
+                </Text>
+                <View style={s.qrBox}>
+                  <QRCode
+                    value={qrPayload ? JSON.stringify(qrPayload) : ''}
+                    size={168}
+                    color={Colors.textPrimary}
+                    bgColor={Colors.white}
+                  />
+                </View>
+                <Text style={s.qrExpiry}>
+                  Auto-cancel in {Math.floor(qrSecondsLeft / 60)}:
+                  {String(qrSecondsLeft % 60).padStart(2, '0')} if not scanned
+                </Text>
+                <TouchableOpacity
+                  style={s.simScanBtn}
+                  activeOpacity={0.8}
+                  onPress={handleStartRide}
+                >
+                  <Icon name="scan" size={16} color={Colors.white} />
+                  <Text style={s.simScanText}>Simulate Driver Scan</Text>
+                </TouchableOpacity>
+                {qrError && (
+                  <View style={s.qrErrorBox}>
+                    <Text style={s.qrErrorText}>{qrError}</Text>
+                  </View>
+                )}
+              </View>
               <View style={s.waitBanner}>
                 <Icon name="time" size={14} color={Colors.warning} />
                 <Text style={s.waitText}>Wait time: {formatWaitTime}</Text>
@@ -798,6 +1112,39 @@ export default function ActiveRideScreen() {
                 </Text>
               </TouchableOpacity>
             </>
+          )}
+
+          {status === 'qr_handoff_verifying' && (
+            <View style={s.handshakeCard}>
+              <View style={s.handshakeHeader}>
+                <Icon name="sync" size={16} color={Colors.primary} />
+                <Text style={s.handshakeTitle}>Verifying QR handoff</Text>
+              </View>
+              <Text style={s.handshakeHint}>
+                Show this QR to your driver to verify the ride handoff.
+              </Text>
+              <View style={s.qrBox}>
+                <QRCode
+                  value={qrPayload ? JSON.stringify(qrPayload) : ''}
+                  size={168}
+                  color={Colors.textPrimary}
+                  bgColor={Colors.white}
+                />
+              </View>
+              <TouchableOpacity
+                style={s.simScanBtn}
+                activeOpacity={0.8}
+                onPress={handleHandoffScanned}
+              >
+                <Icon name="scan" size={16} color={Colors.white} />
+                <Text style={s.simScanText}>Simulate Driver Scan</Text>
+              </TouchableOpacity>
+              {qrError && (
+                <View style={s.qrErrorBox}>
+                  <Text style={s.qrErrorText}>{qrError}</Text>
+                </View>
+              )}
+            </View>
           )}
 
           {ride.driver && (
@@ -927,6 +1274,15 @@ export default function ActiveRideScreen() {
           </View>
 
           {status === 'completed' && (
+            <View style={s.escrowReleasedBanner}>
+              <Icon name="checkmark-done" size={16} color={Colors.success} />
+              <Text style={s.escrowReleasedText}>
+                Escrow released — ${ride.fare.usd.toFixed(2)} paid to driver
+              </Text>
+            </View>
+          )}
+
+          {status === 'completed' && (
             <TouchableOpacity
               style={s.completeBtn}
               activeOpacity={0.8}
@@ -942,7 +1298,7 @@ export default function ActiveRideScreen() {
             </TouchableOpacity>
           )}
 
-          {status === 'en_route' && (
+          {(status === 'accepted' || status === 'en_route' || status === 'payment_escrow_held') && (
             <TouchableOpacity
               style={s.cancelBtn}
               activeOpacity={0.7}
@@ -1296,6 +1652,38 @@ const s = StyleSheet.create({
   },
   statusDot: { width: 8, height: 8, borderRadius: 4 },
   statusLabel: { ...Typography.subhead, fontWeight: '600', color: Colors.textPrimary },
+  geofenceBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    alignSelf: 'center',
+    paddingHorizontal: Spacing.m,
+    paddingVertical: Spacing.s,
+    borderRadius: BorderRadius.m,
+    backgroundColor: Colors.successLight,
+    marginBottom: Spacing.s,
+  },
+  geofenceText: { ...Typography.caption1, fontWeight: '600', color: Colors.success },
+  liveSyncStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    alignSelf: 'center',
+    paddingHorizontal: Spacing.m,
+    paddingVertical: Spacing.xxs,
+    borderRadius: BorderRadius.m,
+    backgroundColor: Colors.background,
+    marginBottom: Spacing.s,
+  },
+  liveSyncText: { ...Typography.caption2, color: Colors.textTertiary },
+  historyDateText: {
+    ...Typography.caption1,
+    color: Colors.textTertiary,
+    textAlign: 'center',
+    marginBottom: Spacing.s,
+  },
 
   etaSection: { alignItems: 'center', marginBottom: Spacing.m, marginTop: Spacing.xs },
   etaLabel: { ...Typography.caption1, color: Colors.textTertiary, marginBottom: Spacing.xs },
@@ -1342,6 +1730,82 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.m,
     paddingVertical: Spacing.m,
   },
+
+  handshakeCard: {
+    marginHorizontal: Spacing.l,
+    marginBottom: Spacing.m,
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.l,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: Spacing.m,
+    alignItems: 'center',
+  },
+  handshakeHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: Spacing.xs,
+  },
+  handshakeTitle: {
+    ...Typography.subhead,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  handshakeHint: {
+    ...Typography.caption1,
+    color: Colors.textTertiary,
+    textAlign: 'center',
+    marginBottom: Spacing.ms,
+  },
+  qrBox: {
+    backgroundColor: Colors.white,
+    borderRadius: BorderRadius.m,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: Spacing.s,
+    marginBottom: Spacing.s,
+  },
+  qrExpiry: {
+    ...Typography.caption1,
+    fontWeight: '600',
+    color: Colors.warning,
+    marginBottom: Spacing.ms,
+  },
+  simScanBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: Colors.primary,
+    borderRadius: BorderRadius.m,
+    paddingVertical: Spacing.s,
+    paddingHorizontal: Spacing.l,
+  },
+  simScanText: { ...Typography.subhead, color: Colors.white, fontWeight: '600' },
+  qrErrorBox: {
+    marginTop: Spacing.s,
+    backgroundColor: Colors.errorLight,
+    borderRadius: BorderRadius.m,
+    paddingVertical: Spacing.s,
+    paddingHorizontal: Spacing.ms,
+  },
+  qrErrorText: { ...Typography.caption1, color: Colors.error, fontWeight: '600' },
+  escrowReleasedBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginHorizontal: Spacing.l,
+    marginBottom: Spacing.s,
+    backgroundColor: Colors.successLight,
+    borderRadius: BorderRadius.m,
+    paddingVertical: Spacing.s,
+    paddingHorizontal: Spacing.ms,
+    borderWidth: 1,
+    borderColor: Colors.successMuted,
+  },
+  escrowReleasedText: { ...Typography.caption1, fontWeight: '600', color: Colors.success },
 
   driverCard: {
     flexDirection: 'row',

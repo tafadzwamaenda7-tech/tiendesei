@@ -1,39 +1,75 @@
 import React from 'react';
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet, SafeAreaView } from 'react-native';
-import { useRouter } from 'expo-router';
 import { useSafeBack } from '../../../src/utils/navigation';
 import { Colors, SemanticColors } from '../../../src/theme/colors';
 import { Typography } from '../../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../../src/theme/spacing';
 import { Icon } from '../../../src/components/Icon';
-
-const STATS = [
-  { label: 'Total Sales', value: '$12,845', change: '+18%', icon: 'cash', color: Colors.success },
-  { label: 'Orders', value: '342', change: '+12%', icon: 'receipt', color: SemanticColors.shop },
-  { label: 'Avg Order', value: '$37.56', change: '+5%', icon: 'trending-up', color: Colors.info },
-  {
-    label: 'Conversion',
-    value: '3.2%',
-    change: '-0.4%',
-    icon: 'swap-horizontal',
-    color: Colors.warning,
-  },
-];
-
-const TOP_PRODUCTS = [
-  { name: 'Organic Maize Meal 10kg', sold: 89, revenue: '$534.00' },
-  { name: 'Cooking Oil 2L', sold: 72, revenue: '$360.00' },
-  { name: 'Sugar 1kg', sold: 65, revenue: '$195.00' },
-  { name: 'Rice 5kg', sold: 54, revenue: '$378.00' },
-  { name: 'Salt 500g', sold: 48, revenue: '$48.00' },
-];
+import { useApp } from '../../../src/store/AppContext';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const SALES_DATA = [320, 450, 380, 520, 610, 780, 490];
+
+function parseAmount(amount: string): number {
+  const n = Number(amount.replace(/[^0-9.]/g, ''));
+  return Number.isFinite(n) ? n : 0;
+}
 
 export default function ShopAnalyticsScreen() {
-  const router = useRouter();
   const safeBack = useSafeBack();
+  const { orderHistory } = useApp();
+
+  const completed = orderHistory.filter((o) => o.status === 'completed');
+  const totalSales = completed.reduce((sum, o) => sum + parseAmount(o.amount), 0);
+  const orders = orderHistory.length;
+  const avgOrder = orders > 0 ? totalSales / orders : 0;
+
+  const STATS = [
+    {
+      label: 'Total Sales',
+      value: `$${totalSales.toFixed(2)}`,
+      change: '+18%',
+      icon: 'cash',
+      color: Colors.success,
+    },
+    {
+      label: 'Orders',
+      value: String(orders),
+      change: '+12%',
+      icon: 'receipt',
+      color: SemanticColors.shop,
+    },
+    {
+      label: 'Avg Order',
+      value: `$${avgOrder.toFixed(2)}`,
+      change: '+5%',
+      icon: 'trending-up',
+      color: Colors.info,
+    },
+    {
+      label: 'Conversion',
+      value: '3.2%',
+      change: '-0.4%',
+      icon: 'swap-horizontal',
+      color: Colors.warning,
+    },
+  ];
+
+  const SALES_DATA = DAYS.map((_, i) =>
+    completed
+      .filter((o) => new Date(o.placedAt).getDay() === (i + 1) % 7)
+      .reduce((sum, o) => sum + parseAmount(o.amount), 0)
+  );
+
+  const productMap = new Map<string, { sold: number; revenue: number }>();
+  completed.forEach((o) => {
+    const key = o.title || 'Other';
+    const cur = productMap.get(key) ?? { sold: 0, revenue: 0 };
+    productMap.set(key, { sold: cur.sold + 1, revenue: cur.revenue + parseAmount(o.amount) });
+  });
+  const TOP_PRODUCTS = [...productMap.entries()]
+    .map(([name, v]) => ({ name, sold: v.sold, revenue: `$${v.revenue.toFixed(2)}` }))
+    .sort((a, b) => b.sold - a.sold)
+    .slice(0, 5);
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: Colors.background }}>
@@ -72,7 +108,7 @@ export default function ShopAnalyticsScreen() {
           <Text style={s.cardTitle}>Weekly Sales</Text>
           <View style={s.chartRow}>
             {DAYS.map((day, i) => {
-              const maxVal = Math.max(...SALES_DATA);
+              const maxVal = Math.max(...SALES_DATA, 0.001);
               return (
                 <View key={day} style={s.chartCol}>
                   <View style={s.chartBarTrack}>
@@ -95,19 +131,23 @@ export default function ShopAnalyticsScreen() {
 
         <View style={s.card}>
           <Text style={s.cardTitle}>Top Products</Text>
-          {TOP_PRODUCTS.map((p, i) => (
-            <View
-              key={p.name}
-              style={[s.productRow, i < TOP_PRODUCTS.length - 1 && s.productBorder]}
-            >
-              <Text style={s.productRank}>{i + 1}</Text>
-              <View style={s.productInfo}>
-                <Text style={s.productName}>{p.name}</Text>
-                <Text style={s.productSold}>{p.sold} units</Text>
+          {TOP_PRODUCTS.length === 0 ? (
+            <Text style={s.emptyText}>No completed orders yet — sales will appear here.</Text>
+          ) : (
+            TOP_PRODUCTS.map((p, i) => (
+              <View
+                key={p.name}
+                style={[s.productRow, i < TOP_PRODUCTS.length - 1 && s.productBorder]}
+              >
+                <Text style={s.productRank}>{i + 1}</Text>
+                <View style={s.productInfo}>
+                  <Text style={s.productName}>{p.name}</Text>
+                  <Text style={s.productSold}>{p.sold} units</Text>
+                </View>
+                <Text style={s.productRevenue}>{p.revenue}</Text>
               </View>
-              <Text style={s.productRevenue}>{p.revenue}</Text>
-            </View>
-          ))}
+            ))
+          )}
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -233,4 +273,5 @@ const s = StyleSheet.create({
     letterSpacing: 0,
   },
   productRevenue: { ...Typography.subhead, fontWeight: '700', color: Colors.success },
+  emptyText: { ...Typography.subhead, color: Colors.textTertiary, paddingVertical: Spacing.m },
 });

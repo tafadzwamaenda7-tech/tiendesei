@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef, useEffect } from 'react';
+import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import {
   View,
   Text,
@@ -20,6 +20,7 @@ import { mockFoodVideos } from '../../src/data/mockData';
 import { FoodVideo } from '../../src/types';
 import { useApp } from '../../src/store/AppContext';
 import { haptics } from '../../src/utils/haptics';
+import { USE_NATIVE_DRIVER } from '../../src/utils/animations';
 
 const TABS = ['For You', 'Following', 'Nearby'] as const;
 
@@ -29,7 +30,7 @@ function formatCount(n: number): string {
   return String(n);
 }
 
-type ToastKind = 'order' | null;
+type ToastKind = 'order' | 'shared' | null;
 
 interface VideoCardProps {
   video: FoodVideo;
@@ -38,6 +39,8 @@ interface VideoCardProps {
   onToggleLike: (id: string) => void;
   onOneTapOrder: (video: FoodVideo) => void;
   onRestaurantPress: (restaurantId: string) => void;
+  onCommentPress: (video: FoodVideo) => void;
+  onSharePress: (video: FoodVideo) => void;
   onToast: (kind: ToastKind) => void;
   liked: boolean;
 }
@@ -49,6 +52,8 @@ function VideoCard({
   onToggleLike,
   onOneTapOrder,
   onRestaurantPress,
+  onCommentPress,
+  onSharePress,
   onToast,
   liked,
 }: VideoCardProps) {
@@ -58,9 +63,23 @@ function VideoCard({
     haptics.impact('light');
     onToggleLike(video.id);
     Animated.sequence([
-      Animated.timing(heartAnim, { toValue: 1.4, duration: 150, useNativeDriver: true }),
-      Animated.timing(heartAnim, { toValue: 1, duration: 150, useNativeDriver: true }),
+      Animated.timing(heartAnim, {
+        toValue: 1.4,
+        duration: 150,
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }),
+      Animated.timing(heartAnim, { toValue: 1, duration: 150, useNativeDriver: USE_NATIVE_DRIVER }),
     ]).start();
+  };
+
+  const handleComment = () => {
+    haptics.impact('light');
+    onCommentPress(video);
+  };
+
+  const handleShare = () => {
+    haptics.impact('medium');
+    onSharePress(video);
   };
 
   return (
@@ -163,6 +182,32 @@ function VideoCard({
         <TouchableOpacity
           style={s.sideButton}
           activeOpacity={0.7}
+          onPress={handleComment}
+          accessibilityLabel="Comment on this video"
+          accessibilityRole="button"
+        >
+          <View style={s.sideIconCircle}>
+            <Icon name="chatbubble-outline" size={22} color={Colors.white} />
+          </View>
+          <Text style={s.sideCount}>{formatCount(video.comments)}</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={s.sideButton}
+          activeOpacity={0.7}
+          onPress={handleShare}
+          accessibilityLabel="Share this video"
+          accessibilityRole="button"
+        >
+          <View style={s.sideIconCircle}>
+            <Icon name="arrow-redo" size={22} color={Colors.white} />
+          </View>
+          <Text style={s.sideCount}>{formatCount(video.shares)}</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={s.sideButton}
+          activeOpacity={0.7}
           onPress={() => onRestaurantPress(video.restaurantId)}
           accessibilityLabel={`View ${video.restaurantName} profile`}
           accessibilityRole="button"
@@ -200,14 +245,35 @@ export default function FeedScreen() {
 
   const CARD_HEIGHT = screenH * 0.85;
 
+  const feedItems = useMemo(() => {
+    if (activeTab === 'Following') {
+      return mockFoodVideos.filter((v) => likedMap[v.id] ?? v.liked);
+    }
+    if (activeTab === 'Nearby') {
+      return mockFoodVideos.filter((v) => {
+        const dist = parseFloat(v.distance);
+        return !Number.isNaN(dist) && dist <= 2.5;
+      });
+    }
+    return mockFoodVideos;
+  }, [activeTab, likedMap]);
+
   const showToast = useCallback(
     (kind: ToastKind) => {
       setToastKind(kind);
       toastAnim.setValue(0);
       Animated.sequence([
-        Animated.timing(toastAnim, { toValue: 1, duration: 250, useNativeDriver: true }),
+        Animated.timing(toastAnim, {
+          toValue: 1,
+          duration: 250,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
         Animated.delay(1200),
-        Animated.timing(toastAnim, { toValue: 0, duration: 250, useNativeDriver: true }),
+        Animated.timing(toastAnim, {
+          toValue: 0,
+          duration: 250,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
       ]).start();
     },
     [toastAnim]
@@ -239,6 +305,23 @@ export default function FeedScreen() {
     [router]
   );
 
+  const handleCommentPress = useCallback(
+    (video: FoodVideo) => {
+      router.push({
+        pathname: '/eat/restaurant/[id]',
+        params: { id: video.restaurantId },
+      } as any);
+    },
+    [router]
+  );
+
+  const handleSharePress = useCallback(
+    (video: FoodVideo) => {
+      showToast('shared');
+    },
+    [showToast]
+  );
+
   const renderVideoCard = useCallback(
     ({ item }: { item: FoodVideo }) => (
       <VideoCard
@@ -248,6 +331,8 @@ export default function FeedScreen() {
         onToggleLike={handleToggleLike}
         onOneTapOrder={handleOneTapOrder}
         onRestaurantPress={handleRestaurantPress}
+        onCommentPress={handleCommentPress}
+        onSharePress={handleSharePress}
         onToast={showToast}
         liked={likedMap[item.id] ?? false}
       />
@@ -258,6 +343,8 @@ export default function FeedScreen() {
       handleToggleLike,
       handleOneTapOrder,
       handleRestaurantPress,
+      handleCommentPress,
+      handleSharePress,
       showToast,
       likedMap,
     ]
@@ -265,7 +352,8 @@ export default function FeedScreen() {
 
   const keyExtractor = useCallback((item: FoodVideo) => item.id, []);
 
-  const toastMessage = toastKind === 'order' ? 'Added to cart' : '';
+  const toastMessage =
+    toastKind === 'order' ? 'Added to cart' : toastKind === 'shared' ? 'Link copied' : '';
 
   if (loading) {
     return (
@@ -346,7 +434,7 @@ export default function FeedScreen() {
       </View>
 
       <FlatList
-        data={mockFoodVideos}
+        data={feedItems}
         renderItem={renderVideoCard}
         keyExtractor={keyExtractor}
         pagingEnabled
@@ -354,6 +442,15 @@ export default function FeedScreen() {
         snapToAlignment="start"
         decelerationRate="fast"
         showsVerticalScrollIndicator={false}
+        ListEmptyComponent={
+          <View style={{ height: CARD_HEIGHT, alignItems: 'center', justifyContent: 'center' }}>
+            <View style={s.emptyFeed}>
+              <Icon name="heart-outline" size={40} color="rgba(255,255,255,0.5)" />
+              <Text style={s.emptyFeedTitle}>No videos yet</Text>
+              <Text style={s.emptyFeedSub}>Like a dish to see it in this feed.</Text>
+            </View>
+          </View>
+        }
       />
 
       <Animated.View
@@ -701,5 +798,19 @@ const s = StyleSheet.create({
     fontWeight: '600',
     letterSpacing: 0,
     textTransform: 'none' as const,
+  },
+  emptyFeed: {
+    alignItems: 'center',
+    gap: Spacing.s,
+    paddingHorizontal: Spacing.xl,
+  },
+  emptyFeedTitle: {
+    ...Typography.headline,
+    color: 'rgba(255,255,255,0.8)',
+  },
+  emptyFeedSub: {
+    ...Typography.subhead,
+    color: 'rgba(255,255,255,0.5)',
+    textAlign: 'center',
   },
 });

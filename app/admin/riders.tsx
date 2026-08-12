@@ -328,10 +328,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.3)',
   },
   pulsingDot: {
-    shadowColor: Colors.success,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.6,
-    shadowRadius: 6,
+    boxShadow: `0px 0px 6px 0px ${Colors.success}99`,
     elevation: 4,
   },
   mapOverlay: {

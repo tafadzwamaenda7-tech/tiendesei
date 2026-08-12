@@ -90,16 +90,6 @@ const ALL_ROLES: RoleEntry[] = [
     metricValue: '67',
   },
   {
-    id: 'business_provider',
-    label: 'Business Provider',
-    description: 'List services for businesses',
-    icon: 'briefcase',
-    color: '#004D40',
-    metricLabel: 'Clients',
-    metricValue: '14',
-    badge: 1,
-  },
-  {
     id: 'worker',
     label: 'Worker',
     description: 'Find local work & gigs',
@@ -137,7 +127,6 @@ const ROLE_STATUS: Record<UserRole, RoleStatus> = {
   restaurant: 'active',
   driver: 'active',
   tasker: 'available',
-  business_provider: 'available',
   worker: 'available',
   admin: 'disabled',
   support: 'disabled',
@@ -150,7 +139,6 @@ const ROLE_ROUTES: Record<UserRole, string> = {
   shop: '/provider/shop-dashboard',
   tasker: '/provider/tasker-dashboard',
   vendor: '/provider/vendor-dashboard',
-  business_provider: '/provider/business-provider-dashboard',
   worker: '/provider/worker-dashboard',
   admin: '/admin',
   support: '/support',
@@ -202,9 +190,7 @@ export function RoleSwitcher() {
           size={16}
           color={currentRole.color}
           family={
-            currentRole.id === 'vendor' ||
-            currentRole.id === 'business_provider' ||
-            currentRole.id === 'worker'
+            currentRole.id === 'vendor' || currentRole.id === 'worker'
               ? 'material-community'
               : 'ionicons'
           }
@@ -266,9 +252,7 @@ export function RoleSwitcher() {
                           size={22}
                           color={isActive ? role.color : Colors.textSecondary}
                           family={
-                            role.id === 'vendor' ||
-                            role.id === 'business_provider' ||
-                            role.id === 'worker'
+                            role.id === 'vendor' || role.id === 'worker'
                               ? 'material-community'
                               : 'ionicons'
                           }

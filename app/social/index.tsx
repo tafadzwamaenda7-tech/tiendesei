@@ -169,6 +169,7 @@ export default function SocialScreen() {
   const safeBack = useSafeBack();
   const [tab, setTab] = useState<'feed' | 'friends' | 'me'>('feed');
   const [friendSearch, setFriendSearch] = useState('');
+  const [pendingRequests, setPendingRequests] = useState(PENDING_REQUESTS);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -352,10 +353,10 @@ export default function SocialScreen() {
               />
             </View>
 
-            {PENDING_REQUESTS.length > 0 && (
+            {pendingRequests.length > 0 && (
               <View style={s.section}>
-                <Text style={s.sectionTitle}>Pending Requests ({PENDING_REQUESTS.length})</Text>
-                {PENDING_REQUESTS.map((req) => (
+                <Text style={s.sectionTitle}>Pending Requests ({pendingRequests.length})</Text>
+                {pendingRequests.map((req) => (
                   <View key={req.id} style={s.requestCard}>
                     <View style={[s.requestAvatar, { backgroundColor: req.color }]}>
                       <Text style={s.requestInitial}>{req.initial}</Text>
@@ -365,8 +366,22 @@ export default function SocialScreen() {
                       <Text style={s.requestMutual}>{req.mutual} mutual friends</Text>
                     </View>
                     <View style={s.requestActions}>
-                      <Button title="Accept" onPress={() => {}} variant="primary" size="small" />
-                      <Button title="Decline" onPress={() => {}} variant="ghost" size="small" />
+                      <Button
+                        title="Accept"
+                        onPress={() =>
+                          setPendingRequests((prev) => prev.filter((r) => r.id !== req.id))
+                        }
+                        variant="primary"
+                        size="small"
+                      />
+                      <Button
+                        title="Decline"
+                        onPress={() =>
+                          setPendingRequests((prev) => prev.filter((r) => r.id !== req.id))
+                        }
+                        variant="ghost"
+                        size="small"
+                      />
                     </View>
                   </View>
                 ))}

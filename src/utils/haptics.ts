@@ -30,3 +30,5 @@ export const haptics = {
     } catch {}
   },
 };
+
+export const HapticFeedback = haptics;

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
@@ -10,6 +10,7 @@ import {
   Animated,
   Dimensions,
   ScrollView,
+  PanResponder,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeBack } from '../../src/utils/navigation';
@@ -17,22 +18,26 @@ import { Colors, SemanticColors } from '../../src/theme/colors';
 import { Typography } from '../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../src/theme/spacing';
 import { Icon } from '../../src/components/Icon';
-import { InteractiveMap } from '../../src/components/InteractiveMap';
+import { RealMap, RealMapMarker } from '../../src/components/RealMap';
 import { useApp } from '../../src/store/AppContext';
 import { haptics } from '../../src/utils/haptics';
-import { BottomSheet } from '../../src/components/ride/RideKit';
 import { MOCK_ROUTES, NEARBY_STOPS, VEHICLE_META, KombiRoute } from '../../src/data/kombiMock';
 import { calculateParcelPrice } from '../../src/services/deliveryEngine';
 import {
-  PARCEL_CATEGORIES,
-  calculateParcel,
-  ParcelItem,
-} from '../../src/services/parcelAlgorithm';
+  HARARE_CENTER,
+  geocodeAddress,
+  getRoute,
+  approxRoute,
+  haversineKm,
+} from '../../src/services/osm';
+import type { LatLng } from 'react-native-maps';
+import { PARCEL_CATEGORIES, calculateParcel, ParcelItem } from '../../src/services/parcelAlgorithm';
+import { USE_NATIVE_DRIVER } from '../../src/utils/animations';
 
 const { height: WINDOW_H } = Dimensions.get('window');
 
 const PANEL_EXPANDED = Math.min(Math.round(WINDOW_H * 0.82), 780);
-const PANEL_PEEK = 132;
+const PANEL_PEEK = 88;
 
 type RideMode = 'people' | 'kombi' | 'buses' | 'parcel';
 
@@ -232,7 +237,7 @@ export default function RideLandingScreen() {
   const { walletBalance, cartCount, activeRide } = useApp();
 
   const [mode, setMode] = useState<RideMode>('people');
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   const [dropoff, setDropoff] = useState('');
 
   // Parcel state
@@ -243,6 +248,8 @@ export default function RideLandingScreen() {
   const [parcelQuantity, setParcelQuantity] = useState(1);
   const [selectedParcelItem, setSelectedParcelItem] = useState<ParcelItem | null>(null);
   const [weightOverride, setWeightOverride] = useState<number | null>(null);
+  const [parcelFromCoord, setParcelFromCoord] = useState<LatLng | null>(null);
+  const [parcelToCoord, setParcelToCoord] = useState<LatLng | null>(null);
 
   // Kombi state
   const [kombiDest, setKombiDest] = useState('');
@@ -254,17 +261,63 @@ export default function RideLandingScreen() {
   const [busDateIndex, setBusDateIndex] = useState(0);
   const [selectedBusRoute, setSelectedBusRoute] = useState<string | null>(null);
 
-  const sheetAnim = useRef(new Animated.Value(1)).current;
+  const sheetAnim = useRef(new Animated.Value(0)).current;
+  const progressRef = useRef(0);
+  const expandedRef = useRef(expanded);
+  const gestureStart = useRef(0);
 
   const activeMode = MODES.find((m) => m.id === mode) ?? MODES[0];
+  expandedRef.current = expanded;
 
-  useEffect(() => {
-    Animated.timing(sheetAnim, {
-      toValue: expanded ? 1 : 0,
-      duration: 260,
-      useNativeDriver: false,
+  const snapTo = (target: number) => {
+    const changed = target !== progressRef.current;
+    progressRef.current = target;
+    expandedRef.current = target === 1;
+    setExpanded(target === 1);
+    if (changed) haptics.impact('light');
+    Animated.spring(sheetAnim, {
+      toValue: target,
+      useNativeDriver: USE_NATIVE_DRIVER,
+      stiffness: 300,
+      damping: 30,
+      mass: 0.9,
     }).start();
-  }, [expanded, sheetAnim]);
+  };
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => {
+        Keyboard.dismiss();
+        gestureStart.current = progressRef.current;
+      },
+      onPanResponderMove: (_, g) => {
+        const range = PANEL_EXPANDED - PANEL_PEEK;
+        const next = Math.min(1, Math.max(0, gestureStart.current - g.dy / range));
+        progressRef.current = next;
+        sheetAnim.setValue(next);
+      },
+      onPanResponderRelease: (_, g) => {
+        const range = PANEL_EXPANDED - PANEL_PEEK;
+        const isTap = Math.abs(g.dy) < 6 && Math.abs(g.dx) < 6;
+        if (isTap) {
+          snapTo(expandedRef.current ? 0 : 1);
+          return;
+        }
+        const moved = gestureStart.current - g.dy / range;
+        let target: number;
+        if (g.vy < -0.6) target = 1;
+        else if (g.vy > 0.6) target = 0;
+        else target = moved >= 0.5 ? 1 : 0;
+        snapTo(target);
+      },
+      onPanResponderTerminate: () => {
+        snapTo(progressRef.current >= 0.5 ? 1 : 0);
+      },
+      onPanResponderTerminationRequest: () => false,
+    })
+  ).current;
 
   const pins = useMemo(() => {
     if (mode === 'people') return PEOPLE_PINS;
@@ -272,6 +325,163 @@ export default function RideLandingScreen() {
     if (mode === 'buses') return BUSES_PINS;
     return PARCEL_PINS;
   }, [mode]);
+
+  const toCoord = (x: number, y: number): LatLng => ({
+    latitude: HARARE_CENTER.lat + ((50 - y) / 50) * 0.035,
+    longitude: HARARE_CENTER.lng + ((x - 50) / 50) * 0.045,
+  });
+
+  const [pickupCoord, setPickupCoord] = useState<LatLng>({
+    latitude: HARARE_CENTER.lat,
+    longitude: HARARE_CENTER.lng,
+  });
+  const [dropoffCoord, setDropoffCoord] = useState<LatLng | null>(null);
+  const [routeCoords, setRouteCoords] = useState<LatLng[]>([]);
+  const [routeMeta, setRouteMeta] = useState<{ distanceKm: number; durationMin: number } | null>(
+    null
+  );
+
+  useEffect(() => {
+    (async () => {
+      const r = await geocodeAddress('123 Main St, Harare');
+      if (r[0]) setPickupCoord({ latitude: r[0].lat, longitude: r[0].lng });
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (mode !== 'people' || !dropoff.trim()) {
+      setDropoffCoord(null);
+      setRouteCoords([]);
+      setRouteMeta(null);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      const r = await geocodeAddress(dropoff);
+      if (!r[0]) {
+        setDropoffCoord(null);
+        setRouteCoords([]);
+        setRouteMeta(null);
+        return;
+      }
+      const dc: LatLng = { latitude: r[0].lat, longitude: r[0].lng };
+      setDropoffCoord(dc);
+      const start = { lat: pickupCoord.latitude, lng: pickupCoord.longitude };
+      const end = { lat: dc.latitude, lng: dc.longitude };
+      const rt = await getRoute(start, end);
+      if (rt) {
+        setRouteCoords(rt.coordinates.map((c) => ({ latitude: c.lat, longitude: c.lng })));
+        setRouteMeta({ distanceKm: rt.distanceKm, durationMin: rt.durationMin });
+      } else {
+        const km = haversineKm(start, end);
+        setRouteCoords(approxRoute(start, end).map((c) => ({ latitude: c.lat, longitude: c.lng })));
+        setRouteMeta({
+          distanceKm: Math.round(km * 10) / 10,
+          durationMin: Math.max(1, Math.round((km / 30) * 60)),
+        });
+      }
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [dropoff, mode, pickupCoord]);
+
+  useEffect(() => {
+    if (mode !== 'parcel') {
+      setParcelFromCoord(null);
+      setParcelToCoord(null);
+      return;
+    }
+    if (!parcelTo.trim()) {
+      setParcelToCoord(null);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      const [fromRes, toRes] = await Promise.all([
+        geocodeAddress(parcelFrom.trim() || '123 Main St, Harare'),
+        geocodeAddress(parcelTo),
+      ]);
+      if (!toRes[0]) {
+        setParcelToCoord(null);
+        return;
+      }
+      const fc: LatLng = fromRes[0]
+        ? { latitude: fromRes[0].lat, longitude: fromRes[0].lng }
+        : { latitude: pickupCoord.latitude, longitude: pickupCoord.longitude };
+      const tc: LatLng = { latitude: toRes[0].lat, longitude: toRes[0].lng };
+      setParcelFromCoord(fc);
+      setParcelToCoord(tc);
+      const start = { lat: fc.latitude, lng: fc.longitude };
+      const end = { lat: tc.latitude, lng: tc.longitude };
+      const rt = await getRoute(start, end);
+      if (rt) {
+        setRouteCoords(rt.coordinates.map((c) => ({ latitude: c.lat, longitude: c.lng })));
+        setRouteMeta({ distanceKm: rt.distanceKm, durationMin: rt.durationMin });
+      } else {
+        const km = haversineKm(start, end);
+        setRouteCoords(approxRoute(start, end).map((c) => ({ latitude: c.lat, longitude: c.lng })));
+        setRouteMeta({
+          distanceKm: Math.round(km * 10) / 10,
+          durationMin: Math.max(1, Math.round((km / 30) * 60)),
+        });
+      }
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [mode, parcelFrom, parcelTo, pickupCoord]);
+
+  const mapMarkers = useMemo<RealMapMarker[]>(() => {
+    const converted = (pins as any[]).map((p) => ({
+      id: p.id,
+      coordinate: toCoord(p.x, p.y),
+      color: p.color,
+      icon: p.icon,
+      iconFamily: p.iconFamily,
+      label: p.label,
+      pulsing: p.pulsing,
+    }));
+    if (mode === 'people') {
+      return [
+        { id: 'user', coordinate: pickupCoord, color: '#00695C' },
+        ...converted.filter((m) => m.id !== 'pickup'),
+        ...(dropoffCoord
+          ? [
+              {
+                id: 'dropoff',
+                coordinate: dropoffCoord,
+                color: Colors.error,
+                icon: 'location',
+                label: 'Drop-off',
+              },
+            ]
+          : []),
+      ];
+    }
+    if (mode === 'parcel') {
+      return [
+        ...(parcelFromCoord
+          ? [
+              {
+                id: 'pickup',
+                coordinate: parcelFromCoord,
+                color: Colors.error,
+                icon: 'cube',
+                iconFamily: 'material-community' as const,
+                label: 'Pickup',
+              },
+            ]
+          : []),
+        ...(parcelToCoord
+          ? [
+              {
+                id: 'dropoff',
+                coordinate: parcelToCoord,
+                color: Colors.success,
+                icon: 'location',
+                label: 'Drop-off',
+              },
+            ]
+          : []),
+      ];
+    }
+    return converted;
+  }, [pins, mode, pickupCoord, dropoffCoord, parcelFromCoord, parcelToCoord]);
 
   const kombiRoutes = useMemo(() => {
     const kombi = MOCK_ROUTES.filter((r) => r.vehicleType === 'kombi');
@@ -303,28 +513,105 @@ export default function RideLandingScreen() {
   );
 
   const vehicle = parcelCalc.vehicle;
+  const parcelDistanceKm =
+    mode === 'parcel' ? (routeMeta?.distanceKm ?? PARCEL_DISTANCE_KM) : PARCEL_DISTANCE_KM;
   const price = useMemo(
-    () => calculateParcelPrice(vehicle, parcelCalc.totalWeightKg, PARCEL_DISTANCE_KM),
-    [vehicle, parcelCalc.totalWeightKg]
+    () => calculateParcelPrice(vehicle, parcelCalc.totalWeightKg, parcelDistanceKm),
+    [vehicle, parcelCalc.totalWeightKg, parcelDistanceKm]
   );
 
   const sheetTranslate = sheetAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [-(PANEL_EXPANDED - PANEL_PEEK), 0],
+    outputRange: [PANEL_EXPANDED - PANEL_PEEK, 0],
   });
+
+  const peopleFare = useMemo(() => {
+    if (!routeMeta) return '$8 – $12';
+    return `$${Math.max(3, Math.round(routeMeta.distanceKm * 0.9 + 3))} – $${Math.max(4, Math.round(routeMeta.distanceKm * 1.4 + 4))}`;
+  }, [routeMeta]);
+
+  const headerMeta = useMemo(() => {
+    switch (mode) {
+      case 'people': {
+        const to = dropoff.trim() ? dropoff.split(',')[0] : 'Where to?';
+        if (routeMeta) {
+          return {
+            title: 'Request a ride',
+            subtitle: `123 Main St · ${to}`,
+            fare: peopleFare,
+            eta: `${routeMeta.durationMin} min`,
+          };
+        }
+        return {
+          title: 'Request a ride',
+          subtitle: `123 Main St · ${to}`,
+          fare: '$8 – $12',
+          eta: '4 min',
+        };
+      }
+      case 'kombi': {
+        const route = kombiRoutes.find((r) => r.id === selectedKombiRoute);
+        return route
+          ? {
+              title: 'Kombi',
+              subtitle: `${route.from.split(',')[0]} → ${route.to.split(',')[0]}`,
+              fare: `$${route.priceUsd.toFixed(2)}`,
+              eta: `Arrives ${route.etaToStopMin}m`,
+            }
+          : {
+              title: 'Kombi',
+              subtitle: 'Local shared rides · GPS located',
+              fare: '$1+',
+              eta: null,
+            };
+      }
+      case 'buses': {
+        const route = busRoutes.find((r) => r.id === selectedBusRoute);
+        return route
+          ? {
+              title: 'Buses',
+              subtitle: `${route.from.split(',')[0]} → ${route.to.split(',')[0]}`,
+              fare: `$${route.priceUsd.toFixed(2)}`,
+              eta: route.departureCountdown,
+            }
+          : { title: 'Buses', subtitle: 'Intercity coaches', fare: null, eta: null };
+      }
+      case 'parcel':
+        return {
+          title: 'Parcel',
+          subtitle: parcelTo.trim() ? `Send to ${parcelTo.split(',')[0]}` : 'Send a package',
+          fare: `$${price.totalUsd.toFixed(2)}`,
+          eta: null,
+        };
+    }
+  }, [
+    mode,
+    dropoff,
+    kombiRoutes,
+    selectedKombiRoute,
+    busRoutes,
+    selectedBusRoute,
+    parcelTo,
+    price,
+    routeMeta,
+  ]);
 
   const selectMode = (m: RideMode) => {
     if (m !== mode) {
       haptics.impact('light');
       setMode(m);
       setExpanded(true);
+      expandedRef.current = true;
+      progressRef.current = 1;
+      Animated.spring(sheetAnim, {
+        toValue: 1,
+        useNativeDriver: USE_NATIVE_DRIVER,
+        stiffness: 300,
+        damping: 30,
+        mass: 0.9,
+      }).start();
       Keyboard.dismiss();
     }
-  };
-
-  const toggleExpand = () => {
-    setExpanded((e) => !e);
-    haptics.selection();
   };
 
   const goPeople = () => {
@@ -367,11 +654,10 @@ export default function RideLandingScreen() {
   return (
     <SafeAreaView style={styles.safe}>
       <View style={styles.mapWrap}>
-        <InteractiveMap
-          pins={pins as never}
+        <RealMap
+          markers={mapMarkers}
+          route={routeCoords.length > 1 ? routeCoords : undefined}
           height={mapHeight}
-          showGrid={false}
-          showCenterPin={mode !== 'parcel'}
         />
       </View>
 
@@ -416,15 +702,53 @@ export default function RideLandingScreen() {
 
       <Animated.View style={[styles.sheetWrap, { transform: [{ translateY: sheetTranslate }] }]}>
         <View style={styles.panel}>
-          <TouchableOpacity
-            style={styles.sheetGrabber}
-            activeOpacity={0.7}
-            onPress={toggleExpand}
+          <View
+            style={styles.sheetHeader}
+            {...panResponder.panHandlers}
             accessibilityRole="button"
-            accessibilityLabel={expanded ? 'Collapse panel' : 'Expand panel'}
+            accessibilityLabel={expanded ? 'Collapse ride panel' : 'Expand ride panel'}
+            accessibilityHint="Drag up or down, or tap to expand and collapse"
+            accessibilityState={{ expanded }}
           >
             <View style={styles.sheetHandle} />
-          </TouchableOpacity>
+            <View style={styles.headerRow}>
+              <View style={[styles.headerIcon, { backgroundColor: activeMode.bg }]}>
+                <Icon
+                  name={activeMode.icon}
+                  size={20}
+                  color={activeMode.color}
+                  family={activeMode.iconFamily}
+                />
+              </View>
+              <View style={styles.headerText}>
+                <Text style={styles.sheetTitle}>{headerMeta.title}</Text>
+                <Text style={styles.sheetSubtitle} numberOfLines={1}>
+                  {headerMeta.subtitle}
+                </Text>
+              </View>
+              <View style={styles.headerRight}>
+                {headerMeta.fare != null && (
+                  <Text style={[styles.headerFare, { color: activeMode.color }]}>
+                    {headerMeta.fare}
+                  </Text>
+                )}
+                {headerMeta.eta != null && (
+                  <View style={[styles.headerEtaPill, { backgroundColor: activeMode.bg }]}>
+                    <Icon name="navigate" size={11} color={activeMode.color} />
+                    <Text style={[styles.headerEtaText, { color: activeMode.color }]}>
+                      {headerMeta.eta}
+                    </Text>
+                  </View>
+                )}
+              </View>
+              <Icon
+                name={expanded ? 'chevron-down' : 'chevron-up'}
+                size={20}
+                color={Colors.textTertiary}
+              />
+            </View>
+          </View>
+          <View style={styles.sheetDivider} />
 
           {mode === 'people' && (
             <ScrollView
@@ -433,11 +757,6 @@ export default function RideLandingScreen() {
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.panelContent}
             >
-              <View style={styles.panelSection}>
-                <View style={[styles.sectionDot, { backgroundColor: activeMode.color }]} />
-                <Text style={styles.panelSectionText}>Ride options</Text>
-              </View>
-
               <View style={styles.tripCard}>
                 <View style={styles.tripRow}>
                   <View style={styles.dotRail}>
@@ -479,11 +798,13 @@ export default function RideLandingScreen() {
               <View style={styles.estRow}>
                 <View>
                   <Text style={styles.estLabel}>Estimated fare</Text>
-                  <Text style={styles.estValue}>$8 – $12</Text>
+                  <Text style={styles.estValue}>{peopleFare}</Text>
                 </View>
                 <View style={styles.etaPill}>
                   <Icon name="navigate" size={13} color={activeMode.color} />
-                  <Text style={styles.etaPillText}>4 min away</Text>
+                  <Text style={styles.etaPillText}>
+                    {routeMeta ? `${routeMeta.durationMin} min away` : '4 min away'}
+                  </Text>
                 </View>
               </View>
 
@@ -507,11 +828,6 @@ export default function RideLandingScreen() {
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.panelContent}
             >
-              <View style={styles.panelSection}>
-                <View style={[styles.sectionDot, { backgroundColor: '#D97706' }]} />
-                <Text style={styles.panelSectionText}>Kombi · local shared rides</Text>
-              </View>
-
               <View style={styles.stopCard}>
                 <View style={styles.stopIcon}>
                   <Icon name="location" size={18} color="#D97706" />
@@ -600,9 +916,7 @@ export default function RideLandingScreen() {
                             {route.from.split(',')[0]} → {route.to.split(',')[0]}
                           </Text>
                           <Text style={styles.routeMeta}>
-                            {isFull
-                              ? 'Full — seats opening'
-                              : `${route.availableSeats} seats left`}
+                            {isFull ? 'Full — seats opening' : `${route.availableSeats} seats left`}
                             {' · '}
                             {route.departureTime}
                           </Text>
@@ -670,11 +984,6 @@ export default function RideLandingScreen() {
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.panelContent}
             >
-              <View style={styles.panelSection}>
-                <View style={[styles.sectionDot, { backgroundColor: '#37474F' }]} />
-                <Text style={styles.panelSectionText}>Buses · intercity coaches</Text>
-              </View>
-
               <View style={styles.tripCard}>
                 <View style={styles.tripRow}>
                   <View style={styles.dotRail}>
@@ -735,7 +1044,10 @@ export default function RideLandingScreen() {
                       }}
                     >
                       <Text
-                        style={[styles.dateChipText, busDateIndex === i && styles.dateChipTextActive]}
+                        style={[
+                          styles.dateChipText,
+                          busDateIndex === i && styles.dateChipTextActive,
+                        ]}
                       >
                         {d}
                       </Text>
@@ -823,8 +1135,7 @@ export default function RideLandingScreen() {
                           style={[
                             styles.busMetaText,
                             {
-                              color:
-                                route.availableSeats < 12 ? Colors.error : Colors.success,
+                              color: route.availableSeats < 12 ? Colors.error : Colors.success,
                             },
                           ]}
                         >
@@ -887,11 +1198,6 @@ export default function RideLandingScreen() {
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.panelContent}
             >
-              <View style={styles.panelSection}>
-                <View style={[styles.sectionDot, { backgroundColor: '#4CAF50' }]} />
-                <Text style={styles.panelSectionText}>Parcel delivery</Text>
-              </View>
-
               <View style={styles.tripCard}>
                 <View style={styles.tripRow}>
                   <View style={styles.dotRail}>
@@ -990,10 +1296,7 @@ export default function RideLandingScreen() {
                           }}
                         >
                           <Text
-                            style={[
-                              styles.parcelItemText,
-                              active && styles.parcelItemTextActive,
-                            ]}
+                            style={[styles.parcelItemText, active && styles.parcelItemTextActive]}
                           >
                             {item.name}
                           </Text>
@@ -1066,7 +1369,7 @@ export default function RideLandingScreen() {
                 {price.distanceSurchargeUsd > 0 && (
                   <View style={styles.algRow}>
                     <Text style={styles.algPriceLabel}>
-                      Distance ({(PARCEL_DISTANCE_KM - 10).toFixed(0)}km over 10)
+                      Distance ({(parcelDistanceKm - 10).toFixed(1)}km over 10)
                     </Text>
                     <Text style={styles.algPriceValue}>
                       +${price.distanceSurchargeUsd.toFixed(2)}
@@ -1076,9 +1379,7 @@ export default function RideLandingScreen() {
                 {price.heavySurchargeUsd > 0 && (
                   <View style={styles.algRow}>
                     <Text style={styles.algPriceLabel}>Heavy (&gt;100kg)</Text>
-                    <Text style={styles.algPriceValue}>
-                      +${price.heavySurchargeUsd.toFixed(2)}
-                    </Text>
+                    <Text style={styles.algPriceValue}>+${price.heavySurchargeUsd.toFixed(2)}</Text>
                   </View>
                 )}
                 <View style={styles.algRow}>
@@ -1135,10 +1436,7 @@ export default function RideLandingScreen() {
                 <View style={styles.weightMeta}>
                   <View style={styles.weightVehicleLine}>
                     <View
-                      style={[
-                        styles.weightVehicleIcon,
-                        { backgroundColor: vehicle.color + '1A' },
-                      ]}
+                      style={[styles.weightVehicleIcon, { backgroundColor: vehicle.color + '1A' }]}
                     >
                       <Icon
                         name={vehicle.icon}
@@ -1160,6 +1458,15 @@ export default function RideLandingScreen() {
                   )}
                 </View>
               </View>
+
+              {parcelToCoord && routeMeta && (
+                <View style={styles.parcelRouteLine}>
+                  <Icon name="routes" size={14} color="#4CAF50" family="material-community" />
+                  <Text style={styles.parcelRouteText}>
+                    Live route · {routeMeta.distanceKm} km · ~{routeMeta.durationMin} min
+                  </Text>
+                </View>
+              )}
 
               <TouchableOpacity
                 style={[
@@ -1193,7 +1500,17 @@ export default function RideLandingScreen() {
           accessibilityRole="button"
         >
           <View style={styles.activeRideDot} />
-          <Text style={styles.activeRideText}>Ride in progress — tap to track</Text>
+          <Text style={styles.activeRideText}>
+            {activeRide.status === 'searching'
+              ? 'Finding your driver — tap to view offers'
+              : activeRide.status === 'bidding'
+                ? 'Name Your Price active — tap to view bids'
+                : activeRide.status === 'payment_escrow_held'
+                  ? 'Payment secured — tap to track your ride'
+                  : activeRide.status === 'idle'
+                    ? 'Ride request ready — tap to book'
+                    : 'Ride in progress — tap to track'}
+          </Text>
           <Icon name="chevron-forward" size={16} color={Colors.textPrimary} />
         </TouchableOpacity>
       )}
@@ -1242,8 +1559,7 @@ const styles = StyleSheet.create({
   headerTitle: {
     ...Typography.title2,
     color: Colors.textPrimary,
-    textShadowColor: 'rgba(255,255,255,0.8)',
-    textShadowRadius: 6,
+    textShadow: '0px 0px 6px rgba(255,255,255,0.8)',
   },
   walletChip: {
     flexDirection: 'row',
@@ -1298,25 +1614,52 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     ...Shadow.xl,
   },
-  sheetGrabber: { alignItems: 'center', paddingTop: Spacing.s, paddingBottom: Spacing.xs },
+  sheetHeader: { alignItems: 'stretch' },
   sheetHandle: {
     width: 40,
     height: 4,
     borderRadius: 2,
     backgroundColor: Colors.border,
+    alignSelf: 'center',
+    marginTop: Spacing.s,
+    marginBottom: Spacing.sm,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.s,
+    paddingHorizontal: Spacing.l,
+    paddingBottom: Spacing.ms,
+    minHeight: 48,
+  },
+  headerIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: BorderRadius.m,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerText: { flex: 1, marginRight: Spacing.s },
+  sheetTitle: { ...Typography.headline, fontWeight: '800' },
+  sheetSubtitle: { ...Typography.caption1, color: Colors.textTertiary, marginTop: 2 },
+  headerRight: { alignItems: 'flex-end', gap: 3 },
+  headerFare: { ...Typography.title3, fontSize: 16, fontWeight: '800' },
+  headerEtaPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    borderRadius: BorderRadius.full,
+    paddingHorizontal: Spacing.s,
+    paddingVertical: 2,
+  },
+  headerEtaText: { ...Typography.caption2, fontSize: 10, fontWeight: '800' },
+  sheetDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: Colors.border,
+    marginHorizontal: Spacing.l,
   },
   panelScroll: { flex: 1 },
-  panelContent: { paddingHorizontal: Spacing.l, paddingBottom: Spacing.xxl },
-
-  panelSection: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, marginBottom: Spacing.s },
-  sectionDot: { width: 8, height: 8, borderRadius: 4 },
-  panelSectionText: {
-    ...Typography.caption1,
-    color: Colors.textSecondary,
-    fontWeight: '800',
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
-  },
+  panelContent: { paddingTop: Spacing.m, paddingHorizontal: Spacing.l, paddingBottom: Spacing.xxl },
 
   tripCard: {
     backgroundColor: Colors.surfaceSecondary,
@@ -1528,7 +1871,12 @@ const styles = StyleSheet.create({
   busTimeBlock: { alignItems: 'center' },
   busTime: { ...Typography.subhead, color: Colors.textPrimary, fontWeight: '800' },
   busTimeLabel: { ...Typography.caption2, color: Colors.textTertiary },
-  busRouteLine: { flex: 1, flexDirection: 'row', alignItems: 'center', marginHorizontal: Spacing.s },
+  busRouteLine: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginHorizontal: Spacing.s,
+  },
   busRouteDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#37474F' },
   busRouteStroke: { flex: 1, height: 1, backgroundColor: Colors.border },
   busPriceCol: { alignItems: 'flex-end', marginLeft: Spacing.s },
@@ -1568,7 +1916,12 @@ const styles = StyleSheet.create({
   busRatingRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 1 },
   busRating: { ...Typography.caption2, color: Colors.textSecondary, fontWeight: '700' },
   busRides: { ...Typography.caption2, color: Colors.textTertiary },
-  busPlate: { ...Typography.caption2, color: Colors.textTertiary, fontWeight: '700', letterSpacing: 0.5 },
+  busPlate: {
+    ...Typography.caption2,
+    color: Colors.textTertiary,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+  },
 
   weightCard: {
     backgroundColor: Colors.surfaceSecondary,
@@ -1576,7 +1929,12 @@ const styles = StyleSheet.create({
     padding: Spacing.m,
     marginTop: Spacing.m,
   },
-  weightTitle: { ...Typography.caption1, color: Colors.textTertiary, fontWeight: '800', letterSpacing: 0.5 },
+  weightTitle: {
+    ...Typography.caption1,
+    color: Colors.textTertiary,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
   parcelDescWrap: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1651,7 +2009,12 @@ const styles = StyleSheet.create({
     padding: Spacing.m,
     marginTop: Spacing.m,
   },
-  algHeader: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, marginBottom: Spacing.s },
+  algHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    marginBottom: Spacing.s,
+  },
   algTitle: {
     ...Typography.caption1,
     color: '#33691E',
@@ -1731,6 +2094,22 @@ const styles = StyleSheet.create({
     ...Typography.caption2,
     color: '#B45309',
     marginTop: Spacing.xs,
+    fontWeight: '600',
+  },
+
+  parcelRouteLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.s,
+    backgroundColor: '#E8F5E9',
+    borderRadius: BorderRadius.m,
+    paddingHorizontal: Spacing.m,
+    paddingVertical: Spacing.s,
+    marginBottom: Spacing.s,
+  },
+  parcelRouteText: {
+    ...Typography.caption,
+    color: '#2E7D32',
     fontWeight: '600',
   },
 

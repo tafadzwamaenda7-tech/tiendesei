@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   SafeAreaView,
   View,
@@ -15,9 +15,12 @@ import { Colors, SemanticColors } from '../../src/theme/colors';
 import { Typography } from '../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../src/theme/spacing';
 import { Icon, IconCircle } from '../../src/components/Icon';
-import { InteractiveMap } from '../../src/components/InteractiveMap';
+import { TrackingMap } from '../../src/components/TrackingMap';
+import { HARARE_CENTER, offsetPoint } from '../../src/services/osm';
+import type { RouteStop, MapCoord } from '../../src/components/map/MapOverlays';
 import { useApp } from '../../src/store/AppContext';
 import { haptics } from '../../src/utils/haptics';
+import { USE_NATIVE_DRIVER } from '../../src/utils/animations';
 
 const PAYMENT_METHODS = [
   {
@@ -52,13 +55,60 @@ export default function DriverConfirmedScreen() {
   useEffect(() => {
     const bounce = Animated.loop(
       Animated.sequence([
-        Animated.timing(bounceAnim, { toValue: 0.92, duration: 450, useNativeDriver: true }),
-        Animated.timing(bounceAnim, { toValue: 1, duration: 450, useNativeDriver: true }),
+        Animated.timing(bounceAnim, {
+          toValue: 0.92,
+          duration: 450,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+        Animated.timing(bounceAnim, {
+          toValue: 1,
+          duration: 450,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
       ])
     );
     bounce.start();
     return () => bounce.stop();
   }, [bounceAnim]);
+
+  // Route preview (pickup → dropoff) + live vehicle along the route
+  const previewStops = useMemo<RouteStop[]>(() => {
+    const driverCoord: MapCoord = {
+      latitude: HARARE_CENTER.lat + 0.005,
+      longitude: HARARE_CENTER.lng - 0.008,
+    };
+    const youCoord: MapCoord = {
+      latitude: HARARE_CENTER.lat - 0.004,
+      longitude: HARARE_CENTER.lng + 0.006,
+    };
+    return [
+      { coordinate: driverCoord, label: (driverName ?? 'Driver').split(' ')[0] },
+      { coordinate: youCoord, label: 'You' },
+    ];
+  }, [driverName]);
+
+  const liveRoute = useMemo<MapCoord[]>(() => {
+    const start = previewStops[0].coordinate;
+    const end = previewStops[1].coordinate;
+    const route: MapCoord[] = [];
+    const steps = 12;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      route.push({
+        latitude: start.latitude + (end.latitude - start.latitude) * t,
+        longitude: start.longitude + (end.longitude - start.longitude) * t,
+      });
+    }
+    return route;
+  }, [previewStops]);
+
+  const [vehicleProgress, setVehicleProgress] = useState(0.15);
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setVehicleProgress((p) => (p >= 0.9 ? 0.15 : p + 0.02));
+    }, 1200);
+    return () => clearInterval(timer);
+  }, []);
 
   const handleStartTrip = () => {
     haptics.impact('medium');
@@ -115,12 +165,8 @@ export default function DriverConfirmedScreen() {
         </Animated.View>
 
         <View style={styles.mapWrap}>
-          <InteractiveMap
+          <TrackingMap
             height={220}
-            showGrid={false}
-            showCenterPin
-            title={dropoff ?? ''}
-            subtitle="En route"
             pins={[
               {
                 id: 'driver',
@@ -141,6 +187,13 @@ export default function DriverConfirmedScreen() {
                 label: 'You',
               },
             ]}
+            previewStops={previewStops}
+            previewColor={SemanticColors.ride}
+            liveVehicle={{
+              route: liveRoute,
+              progress: vehicleProgress,
+              color: SemanticColors.ride,
+            }}
           />
           <View style={styles.mapEta}>
             <Icon name="time" size={16} color={SemanticColors.ride} />
@@ -205,9 +258,19 @@ export default function DriverConfirmedScreen() {
         <View style={styles.fareCard}>
           <Text style={styles.fareLabel}>Agreed fare</Text>
           <Text style={styles.fareAmount}>${bidUsd ?? '5.00'}</Text>
-          <Text style={styles.fareHint}>
-            {isParcel ? 'Pay in app after delivery' : 'Pay in app after trip'}
-          </Text>
+          {activeRide?.escrowStatus === 'held' ? (
+            <View style={styles.escrowBanner}>
+              <Icon name="shield-checkmark" size={15} color={Colors.success} />
+              <Text style={styles.escrowBannerText}>
+                Payment Secured — ${(activeRide.acceptedBidUsd ?? 0).toFixed(2)} held in escrow ·
+                released to the driver after the trip
+              </Text>
+            </View>
+          ) : (
+            <Text style={styles.fareHint}>
+              {isParcel ? 'Pay in app after delivery' : 'Pay in app after trip'}
+            </Text>
+          )}
         </View>
 
         <Text style={styles.sectionTitle}>Payment method</Text>
@@ -402,6 +465,22 @@ const styles = StyleSheet.create({
   fareLabel: { ...Typography.caption1, color: Colors.primary },
   fareAmount: { ...Typography.title3, color: Colors.primary, fontWeight: '800' },
   fareHint: { ...Typography.caption2, color: Colors.primary, opacity: 0.8 },
+  escrowBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: `${Colors.success}18`,
+    borderRadius: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    marginTop: 8,
+  },
+  escrowBannerText: {
+    flex: 1,
+    ...Typography.caption2,
+    color: Colors.success,
+    fontWeight: '600',
+  },
   sectionTitle: {
     ...Typography.title3,
     color: Colors.textPrimary,

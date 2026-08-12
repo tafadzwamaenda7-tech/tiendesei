@@ -25,5 +25,13 @@ module.exports = defineConfig([
       'react-hooks/preserve-manual-memoization': 'warn',
     },
   },
-  eslintPluginPrettierRecommended,
+  {
+    ...eslintPluginPrettierRecommended,
+    rules: {
+      // Force endOfLine so the prettier plugin agrees with .prettierrc's
+      // "endOfLine": "crlf" (the repo is CRLF). Without this the plugin resolves
+      // the default 'lf' and flags a "Delete `␍`" error on every line.
+      'prettier/prettier': ['error', { endOfLine: 'crlf' }],
+    },
+  },
 ]);

@@ -4,6 +4,7 @@ import {
   Text,
   ScrollView,
   TouchableOpacity,
+  Pressable,
   StyleSheet,
   SafeAreaView,
   RefreshControl,
@@ -19,8 +20,8 @@ import { Icon } from '../../src/components/Icon';
 import { useApp } from '../../src/store/AppContext';
 import { haptics } from '../../src/utils/haptics';
 import { SkeletonLoader } from '../../src/components/SkeletonLoader';
-import { RoleSwitcher } from '../../src/components/RoleSwitcher';
 import { UnifiedSearchBar } from '../../src/components/UnifiedSearchBar';
+import { USE_NATIVE_DRIVER } from '../../src/utils/animations';
 
 const { width: W } = Dimensions.get('window');
 const PAD = Spacing.m;
@@ -60,7 +61,7 @@ const SERVICES = [
     icon: 'car',
     family: 'ionicons' as const,
     route: '/ride',
-    gradient: ['#00695C', '#80CBC4'] as readonly [string, string],
+    color: SemanticColors.ride,
   },
   {
     key: 'shop',
@@ -68,7 +69,7 @@ const SERVICES = [
     icon: 'bag-handle',
     family: 'ionicons' as const,
     route: '/shop',
-    gradient: ['#004D40', '#80CBC4'] as readonly [string, string],
+    color: SemanticColors.shop,
   },
   {
     key: 'eat',
@@ -76,7 +77,7 @@ const SERVICES = [
     icon: 'restaurant',
     family: 'ionicons' as const,
     route: '/eat',
-    gradient: ['#4CAF50', '#A5D6A7'] as readonly [string, string],
+    color: SemanticColors.eat,
   },
   {
     key: 'errands',
@@ -84,15 +85,7 @@ const SERVICES = [
     icon: 'clipboard-list',
     family: 'material-community' as const,
     route: '/errands',
-    gradient: ['#00897B', '#80CBC4'] as readonly [string, string],
-  },
-  {
-    key: 'business',
-    label: 'Business',
-    icon: 'briefcase',
-    family: 'ionicons' as const,
-    route: '/b2b',
-    gradient: ['#2E7D32', '#34D399'] as readonly [string, string],
+    color: SemanticColors.errands,
   },
 ];
 
@@ -153,26 +146,61 @@ const RECENT_ACTIVITY = [
   },
 ];
 
-const ACTIVITY_META: Record<string, { icon: string; color: string; bg: string }> = {
-  ride: { icon: 'car', color: SemanticColors.ride, bg: SemanticColors.rideLight },
-  shop: { icon: 'bag-handle', color: SemanticColors.shop, bg: SemanticColors.shopLight },
-  eat: { icon: 'restaurant', color: SemanticColors.eat, bg: SemanticColors.eatLight },
-  errands: {
-    icon: 'clipboard-list',
-    color: SemanticColors.errands,
-    bg: SemanticColors.errandsLight,
-  },
-  bills: { icon: 'receipt', color: SemanticColors.bills, bg: SemanticColors.billsLight },
+const ACTIVITY_META: Record<string, { icon: string; color: string }> = {
+  ride: { icon: 'car', color: SemanticColors.ride },
+  shop: { icon: 'bag-handle', color: SemanticColors.shop },
+  eat: { icon: 'restaurant', color: SemanticColors.eat },
+  errands: { icon: 'clipboard-list', color: SemanticColors.errands },
+  bills: { icon: 'receipt', color: SemanticColors.bills },
 };
+
+function PressableScale({
+  onPress,
+  children,
+  disabled,
+}: {
+  onPress?: () => void;
+  children: React.ReactNode;
+  disabled?: boolean;
+}) {
+  const scale = useRef(new Animated.Value(1)).current;
+
+  const animate = (toValue: number) => {
+    Animated.spring(scale, {
+      toValue,
+      useNativeDriver: USE_NATIVE_DRIVER,
+      friction: 6,
+      tension: 120,
+    }).start();
+  };
+
+  return (
+    <Animated.View style={{ transform: [{ scale }] }}>
+      <Pressable
+        onPress={() => {
+          if (onPress) {
+            haptics.impact('light');
+            onPress();
+          }
+        }}
+        onPressIn={() => animate(0.96)}
+        onPressOut={() => animate(1)}
+        disabled={disabled}
+        style={({ pressed }) => [pressed && { opacity: 0.92 }]}
+      >
+        {children}
+      </Pressable>
+    </Animated.View>
+  );
+}
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { user, notifications } = useApp();
+  const { user, notifications, walletBalance } = useApp();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [heroIdx, setHeroIdx] = useState(0);
   const heroScroll = useRef<ScrollView>(null);
-  const scaleAnim = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
     const timer = setTimeout(() => setLoading(false), 600);
@@ -226,14 +254,14 @@ export default function HomeScreen() {
         <View style={{ paddingHorizontal: PAD, marginTop: Spacing.m }}>
           <SkeletonLoader width={120} height={18} style={{ marginBottom: Spacing.s }} />
           <View style={{ flexDirection: 'row', gap: 10 }}>
-            {[1, 2, 3, 4, 5].map((i) => (
-              <SkeletonLoader key={i} width={64} height={84} borderRadius={16} />
+            {[1, 2].map((i) => (
+              <SkeletonLoader key={i} style={{ flex: 1, height: 96 }} borderRadius={16} />
             ))}
           </View>
         </View>
         <View style={{ paddingHorizontal: PAD, marginTop: Spacing.m }}>
           <SkeletonLoader width={120} height={18} style={{ marginBottom: Spacing.s }} />
-          <SkeletonLoader height={140} borderRadius={16} />
+          <SkeletonLoader height={200} borderRadius={16} />
         </View>
       </SafeAreaView>
     );
@@ -256,27 +284,22 @@ export default function HomeScreen() {
       >
         {/* ── HEADER ── */}
         <View style={s.header}>
-          <TouchableOpacity
-            style={s.profileArea}
-            onPress={() => router.push('/profile')}
-            activeOpacity={0.7}
-            accessibilityLabel="View profile"
-          >
-            <Image source={require('../../assets/images/user_avatar.jpg')} style={s.avatar} />
-            <View style={s.profileText}>
-              <Text style={s.greeting}>{greeting}</Text>
-              <Text style={s.userName}>{user.name || 'James'}</Text>
+          <PressableScale onPress={() => router.push('/profile')}>
+            <View style={s.profileArea}>
+              <Image source={require('../../assets/images/user_avatar.jpg')} style={s.avatar} />
+              <View style={s.profileText}>
+                <Text style={s.greeting}>{greeting}</Text>
+                <Text style={s.userName}>{user.name || 'James'}</Text>
+              </View>
             </View>
-          </TouchableOpacity>
+          </PressableScale>
           <View style={s.headerActions}>
-            <TouchableOpacity
-              style={s.walletBadge}
-              onPress={() => router.push('/wallet')}
-              activeOpacity={0.75}
-            >
-              <Icon name="wallet" size={14} color={Colors.primary} />
-              <Text style={s.walletAmount}>$45.50</Text>
-            </TouchableOpacity>
+            <PressableScale onPress={() => router.push('/wallet')}>
+              <View style={s.walletBadge}>
+                <Icon name="wallet" size={14} color={Colors.primary} />
+                <Text style={s.walletAmount}>${walletBalance.usd.toFixed(2)}</Text>
+              </View>
+            </PressableScale>
             <TouchableOpacity
               style={s.iconBtn}
               onPress={() => router.push('/notifications')}
@@ -290,7 +313,6 @@ export default function HomeScreen() {
               />
               {notifications > 0 && <View style={s.notifDot} />}
             </TouchableOpacity>
-            <RoleSwitcher />
           </View>
         </View>
 
@@ -317,6 +339,7 @@ export default function HomeScreen() {
                 onPress={() => router.push(item.route as any)}
               >
                 <Image source={item.image} style={s.heroImage} />
+                <View style={s.heroScrim} />
                 <View style={s.heroContent}>
                   <View style={s.heroTag}>
                     <Text style={s.heroTagText}>{item.tag}</Text>
@@ -334,28 +357,21 @@ export default function HomeScreen() {
           </View>
         </View>
 
-        {/* ── SERVICES ── */}
+        {/* ── SERVICES (native tiles) ── */}
         <View style={s.section}>
-          <Text style={s.sectionLabel}>Services</Text>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={s.servicesRow}
-          >
+          <Text style={s.sectionLabel}>Explore</Text>
+          <View style={s.servicesGrid}>
             {SERVICES.map((svc) => (
-              <TouchableOpacity
-                key={svc.key}
-                style={s.serviceCard}
-                activeOpacity={0.8}
-                onPress={() => router.push(svc.route as any)}
-              >
-                <View style={[s.serviceIconWrap, { backgroundColor: svc.gradient[0] + '18' }]}>
-                  <Icon name={svc.icon} size={22} color={svc.gradient[0]} family={svc.family} />
+              <PressableScale key={svc.key} onPress={() => router.push(svc.route as any)}>
+                <View style={s.serviceCard}>
+                  <View style={[s.serviceIconWrap, { backgroundColor: svc.color }]}>
+                    <Icon name={svc.icon} size={24} color={Colors.white} family={svc.family} />
+                  </View>
+                  <Text style={s.serviceLabel}>{svc.label}</Text>
                 </View>
-                <Text style={s.serviceLabel}>{svc.label}</Text>
-              </TouchableOpacity>
+              </PressableScale>
             ))}
-          </ScrollView>
+          </View>
         </View>
 
         {/* ── FEATURED DEALS ── */}
@@ -379,8 +395,8 @@ export default function HomeScreen() {
                 onPress={() => router.push(promo.route as any)}
               >
                 <Image source={promo.image} style={s.dealImage} />
-                <View style={s.dealOverlay} />
-                <View style={s.dealBadge}>
+                <View style={s.dealScrim} />
+                <View style={[s.dealBadge, { backgroundColor: promo.color }]}>
                   <Text style={s.dealBadgeText}>DEAL</Text>
                 </View>
                 <View style={s.dealContent}>
@@ -396,7 +412,7 @@ export default function HomeScreen() {
           </ScrollView>
         </View>
 
-        {/* ── RECENT ACTIVITY ── */}
+        {/* ── RECENT ACTIVITY (list group) ── */}
         <View style={s.section}>
           <View style={s.sectionHeaderRow}>
             <Text style={s.sectionLabel}>Recent Activity</Text>
@@ -405,26 +421,32 @@ export default function HomeScreen() {
             </TouchableOpacity>
           </View>
           {RECENT_ACTIVITY.length > 0 ? (
-            RECENT_ACTIVITY.map((item) => {
-              const meta = ACTIVITY_META[item.type] ?? ACTIVITY_META.ride;
-              return (
-                <TouchableOpacity key={item.id} style={s.activityCard} activeOpacity={0.7}>
-                  <View style={[s.activityIcon, { backgroundColor: meta.bg }]}>
-                    <Icon name={meta.icon} size={18} color={meta.color} />
-                  </View>
-                  <View style={s.activityInfo}>
-                    <Text style={s.activityTitle} numberOfLines={1}>
-                      {item.title}
-                    </Text>
-                    <Text style={s.activitySubtitle}>
-                      {item.subtitle} · {item.time}
-                    </Text>
-                  </View>
-                  <Text style={s.activityAmount}>{item.amount}</Text>
-                  <Icon name="chevron-forward" size={16} color={Colors.textTertiary} />
-                </TouchableOpacity>
-              );
-            })
+            <View style={s.activityGroup}>
+              {RECENT_ACTIVITY.map((item, i) => {
+                const meta = ACTIVITY_META[item.type] ?? ACTIVITY_META.ride;
+                return (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={[s.activityRow, i > 0 && s.activityRowBorder]}
+                    activeOpacity={0.6}
+                  >
+                    <View style={s.activityIcon}>
+                      <Icon name={meta.icon} size={18} color={meta.color} />
+                    </View>
+                    <View style={s.activityInfo}>
+                      <Text style={s.activityTitle} numberOfLines={1}>
+                        {item.title}
+                      </Text>
+                      <Text style={s.activitySubtitle}>
+                        {item.subtitle} · {item.time}
+                      </Text>
+                    </View>
+                    <Text style={s.activityAmount}>{item.amount}</Text>
+                    <Icon name="chevron-forward" size={16} color={Colors.textTertiary} />
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
           ) : (
             <View style={s.emptyState}>
               <Icon name="receipt-outline" size={40} color={Colors.textTertiary} />
@@ -497,7 +519,7 @@ const s = StyleSheet.create({
     gap: 4,
     backgroundColor: Colors.primarySurface,
     paddingHorizontal: 10,
-    height: 32,
+    height: 36,
     borderRadius: BorderRadius.full,
     borderWidth: 1,
     borderColor: Colors.primaryMuted,
@@ -525,7 +547,6 @@ const s = StyleSheet.create({
     backgroundColor: Colors.error,
   },
 
-  /* Search */
   /* Hero Carousel */
   heroSection: {
     marginTop: Spacing.m,
@@ -542,6 +563,10 @@ const s = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
+  heroScrim: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(15,23,42,0.28)',
+  },
   heroContent: {
     position: 'absolute',
     bottom: Spacing.l,
@@ -550,11 +575,13 @@ const s = StyleSheet.create({
   },
   heroTag: {
     alignSelf: 'flex-start',
-    backgroundColor: 'rgba(255,255,255,0.2)',
+    backgroundColor: 'rgba(255,255,255,0.22)',
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: BorderRadius.full,
     marginBottom: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.35)',
   },
   heroTagText: {
     color: Colors.white,
@@ -569,7 +596,7 @@ const s = StyleSheet.create({
     letterSpacing: -0.3,
   },
   heroSubtitle: {
-    color: 'rgba(255,255,255,0.85)',
+    color: 'rgba(255,255,255,0.9)',
     fontSize: 13,
     fontWeight: '500',
     marginTop: 4,
@@ -584,7 +611,7 @@ const s = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: Colors.borderLight,
+    backgroundColor: Colors.border,
   },
   heroDotActive: {
     width: 22,
@@ -617,33 +644,42 @@ const s = StyleSheet.create({
   },
 
   /* Services */
-  servicesRow: {
+  servicesGrid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: CARD_GAP,
-    paddingRight: PAD,
   },
   serviceCard: {
+    width: (W - PAD * 2 - CARD_GAP) / 2,
+    flexDirection: 'row',
     alignItems: 'center',
-    width: 72,
+    gap: Spacing.ms,
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.l,
+    paddingVertical: Spacing.m,
+    paddingHorizontal: Spacing.m,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    ...Shadow.xs,
   },
   serviceIconWrap: {
-    width: 54,
-    height: 54,
-    borderRadius: 16,
+    width: 44,
+    height: 44,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   serviceLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-    marginTop: 6,
+    fontSize: 15,
+    fontWeight: '700',
+    color: Colors.textPrimary,
   },
 
   /* Featured Deals */
   dealsRow: {
     flexDirection: 'row',
     gap: CARD_GAP,
+    paddingRight: PAD,
   },
   dealCard: {
     width: 220,
@@ -656,15 +692,14 @@ const s = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
-  dealOverlay: {
+  dealScrim: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(15,23,42,0.35)',
+    backgroundColor: 'rgba(15,23,42,0.3)',
   },
   dealBadge: {
     position: 'absolute',
     top: 10,
     left: 10,
-    backgroundColor: Colors.primary,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: BorderRadius.s,
@@ -687,34 +722,42 @@ const s = StyleSheet.create({
     fontWeight: '700',
   },
   dealSubtitle: {
-    color: 'rgba(255,255,255,0.8)',
+    color: 'rgba(255,255,255,0.85)',
     fontSize: 12,
     fontWeight: '500',
     marginTop: 2,
   },
 
-  /* Activity */
-  activityCard: {
+  /* Activity list group */
+  activityGroup: {
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.l,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    overflow: 'hidden',
+    ...Shadow.xs,
+  },
+  activityRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.surface,
-    borderRadius: BorderRadius.m,
-    padding: Spacing.s,
-    marginBottom: 8,
-    borderWidth: 1,
-    borderColor: Colors.borderLight,
-    ...Shadow.xs,
+    paddingHorizontal: Spacing.m,
+    paddingVertical: Spacing.ms,
+  },
+  activityRowBorder: {
+    borderTopWidth: 1,
+    borderTopColor: Colors.borderLight,
   },
   activityIcon: {
     width: 40,
     height: 40,
-    borderRadius: 12,
+    borderRadius: 20,
+    backgroundColor: Colors.surfaceSecondary,
     alignItems: 'center',
     justifyContent: 'center',
   },
   activityInfo: {
     flex: 1,
-    marginLeft: 10,
+    marginLeft: Spacing.ms,
   },
   activityTitle: {
     fontSize: 14,
@@ -730,7 +773,7 @@ const s = StyleSheet.create({
   activityAmount: {
     fontSize: 14,
     fontWeight: '700',
-    color: Colors.primary,
+    color: Colors.textPrimary,
     marginRight: 8,
   },
 

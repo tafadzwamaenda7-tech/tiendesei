@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState, useRef } from 'react';
 import {
   SafeAreaView,
   View,
@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   StyleSheet,
   StatusBar,
+  Animated,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeBack } from '../../src/utils/navigation';
@@ -14,13 +15,94 @@ import { Colors } from '../../src/theme/colors';
 import { Typography } from '../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../src/theme/spacing';
 import { Icon } from '../../src/components/Icon';
-import { InteractiveMap } from '../../src/components/InteractiveMap';
+import { TrackingMap } from '../../src/components/TrackingMap';
 import { MOCK_COURIER } from '../../src/data/parcelMock';
+import { HARARE_CENTER } from '../../src/services/osm';
+import type { Hotspot, MapCoord } from '../../src/components/map/MapOverlays';
+import { USE_NATIVE_DRIVER } from '../../src/utils/animations';
 
 export default function ParcelLocation() {
   const router = useRouter();
   const safeBack = useSafeBack();
   const courier = MOCK_COURIER;
+
+  // Dynamic demand hotspots around the courier (courier/shop zones).
+  const hotspots = useMemo<Hotspot[]>(
+    () => [
+      {
+        id: 'h1',
+        coordinate: {
+          latitude: HARARE_CENTER.lat + 0.006,
+          longitude: HARARE_CENTER.lng - 0.004,
+        },
+        radiusKm: 1.2,
+        intensity: 0.9,
+        color: Colors.success,
+      },
+      {
+        id: 'h2',
+        coordinate: {
+          latitude: HARARE_CENTER.lat - 0.003,
+          longitude: HARARE_CENTER.lng + 0.007,
+        },
+        radiusKm: 0.9,
+        intensity: 0.6,
+        color: Colors.warning,
+      },
+      {
+        id: 'h3',
+        coordinate: {
+          latitude: HARARE_CENTER.lat + 0.002,
+          longitude: HARARE_CENTER.lng + 0.002,
+        },
+        radiusKm: 0.7,
+        intensity: 0.4,
+        color: Colors.info,
+      },
+    ],
+    []
+  );
+
+  // Live courier route (pickup → dropoff) with an animated vehicle.
+  const liveRoute = useMemo<MapCoord[]>(() => {
+    const start = {
+      latitude: HARARE_CENTER.lat + 0.004,
+      longitude: HARARE_CENTER.lng - 0.006,
+    };
+    const end = {
+      latitude: HARARE_CENTER.lat - 0.005,
+      longitude: HARARE_CENTER.lng + 0.006,
+    };
+    const route: MapCoord[] = [];
+    const steps = 16;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      route.push({
+        latitude: start.latitude + (end.latitude - start.latitude) * t,
+        longitude: start.longitude + (end.longitude - start.longitude) * t,
+      });
+    }
+    return route;
+  }, []);
+
+  const progressAnim = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const anim = Animated.loop(
+      Animated.timing(progressAnim, {
+        toValue: 1,
+        duration: 24000,
+        useNativeDriver: USE_NATIVE_DRIVER,
+      })
+    );
+    anim.start();
+    return () => anim.stop();
+  }, [progressAnim]);
+
+  const [progress, setProgress] = useState(0.3);
+  useEffect(() => {
+    const id = progressAnim.addListener(({ value }) => setProgress(value));
+    return () => progressAnim.removeListener(id);
+  }, [progressAnim]);
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -38,12 +120,8 @@ export default function ParcelLocation() {
       </View>
 
       <View style={styles.mapContainer}>
-        <InteractiveMap
+        <TrackingMap
           height={420}
-          showGrid
-          showCenterPin={false}
-          title={courier.route.split(' → ')[1] ?? 'Borrowdale Village'}
-          subtitle={`ETA ${Math.ceil(courier.etaKm * 3)} min`}
           pins={[
             {
               id: 'courier',
@@ -73,6 +151,8 @@ export default function ParcelLocation() {
               label: 'Dropoff',
             },
           ]}
+          hotspots={hotspots}
+          liveVehicle={{ route: liveRoute, progress, color: Colors.success }}
         />
         <View style={styles.mapOverlayTop}>
           <View style={styles.livePill}>

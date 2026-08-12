@@ -2,61 +2,21 @@ import React, { useState, useMemo } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter } from 'expo-router';
 import { useSafeBack } from '../../../../src/utils/navigation';
 import { Colors, SemanticColors } from '../../../../src/theme/colors';
 import { Typography } from '../../../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../../../src/theme/spacing';
 import { Icon } from '../../../../src/components/Icon';
+import { Toast } from '../../../../src/components/Toast';
+import { useApp } from '../../../../src/store/AppContext';
 import {
-  DriverProfile,
-  DriverBadge,
   Challenge,
   getTier,
   getTierBenefits,
-  generateDailyChallenges,
-  updateChallengeProgress,
-  claimChallengeReward,
-  awardBadge,
   buildLeaderboard,
   getNextMilestone,
   DriverLeaderboardEntry,
 } from '../../../../src/services/driverGrowth';
-
-const MOCK_DRIVER: DriverProfile = {
-  driverId: 'd-001',
-  name: 'Tinashe M.',
-  tier: 'silver',
-  xp: 780,
-  xpToNextTier: 720,
-  totalRides: 340,
-  totalEarnings: 4850,
-  rating: 4.8,
-  streakDays: 5,
-  badges: [
-    {
-      badgeId: 'b1',
-      type: 'milestone',
-      name: '100 Rides',
-      description: 'Completed 100 rides',
-      icon: 'trophy',
-      unlockedAt: 'Jan 2026',
-      xpReward: 100,
-    },
-    {
-      badgeId: 'b2',
-      type: 'quality',
-      name: 'Perfect 5.0',
-      description: 'Maintained 5.0 rating for 50 rides',
-      icon: 'star',
-      unlockedAt: 'Mar 2026',
-      xpReward: 150,
-    },
-  ],
-  joinedAt: 'Jan 2025',
-  completedChallenges: 12,
-  referralCount: 3,
-};
 
 const MOCK_LEADERBOARD: DriverLeaderboardEntry[] = [
   {
@@ -72,7 +32,7 @@ const MOCK_LEADERBOARD: DriverLeaderboardEntry[] = [
   },
   {
     rank: 2,
-    driverId: 'd-020',
+    driverId: 'usr_driver_01',
     name: 'Tinashe M.',
     avatar: 'TM',
     xp: 780,
@@ -117,33 +77,63 @@ const MOCK_LEADERBOARD: DriverLeaderboardEntry[] = [
 ];
 
 export default function DriverGrowthScreen() {
-  const router = useRouter();
   const safeBack = useSafeBack();
-  const [driver, setDriver] = useState(MOCK_DRIVER);
+  const { driverProfile, driverChallenges, claimDriverChallenge } = useApp();
   const [activeTab, setActiveTab] = useState<'overview' | 'challenges' | 'leaderboard'>('overview');
-  const [challenges, setChallenges] = useState<Challenge[]>(() =>
-    generateDailyChallenges(MOCK_DRIVER)
+  const [toastMessage, setToastMessage] = useState('');
+  const [toastVisible, setToastVisible] = useState(false);
+  const [toastType, setToastType] = useState<'success' | 'error' | 'info'>('success');
+
+  const showToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
+    setToastType(type);
+    setToastMessage(message);
+    setToastVisible(true);
+  };
+
+  const tierInfo = useMemo(() => getTier(driverProfile.xp), [driverProfile.xp]);
+  const benefits = useMemo(() => getTierBenefits(tierInfo.tier), [tierInfo.tier]);
+  const milestones = useMemo(() => getNextMilestone(driverProfile), [driverProfile]);
+  const leaderboard = useMemo(
+    () =>
+      buildLeaderboard(
+        MOCK_LEADERBOARD.map((e) =>
+          e.driverId === driverProfile.driverId
+            ? {
+                ...e,
+                xp: driverProfile.xp,
+                tier: tierInfo.tier,
+                rating: driverProfile.rating,
+                earningsThisWeek: Math.round(driverProfile.totalEarnings * 0.09),
+              }
+            : e
+        )
+      ),
+    [
+      driverProfile.driverId,
+      driverProfile.xp,
+      driverProfile.rating,
+      driverProfile.totalEarnings,
+      tierInfo.tier,
+    ]
   );
 
-  const tierInfo = useMemo(() => getTier(driver.xp), [driver.xp]);
-  const benefits = useMemo(() => getTierBenefits(tierInfo.tier), [tierInfo.tier]);
-  const milestones = useMemo(() => getNextMilestone(driver), [driver]);
-  const leaderboard = useMemo(() => buildLeaderboard(MOCK_LEADERBOARD), []);
-
   const handleClaim = (challenge: Challenge) => {
-    const result = claimChallengeReward(challenge);
-    if (result.xpAwarded > 0 || result.cashAwarded > 0) {
-      setDriver((prev) => ({
-        ...prev,
-        xp: prev.xp + result.xpAwarded,
-        totalEarnings: prev.totalEarnings + result.cashAwarded,
-      }));
-      setChallenges([...challenges]);
+    const result = claimDriverChallenge(challenge.challengeId);
+    if (result && (result.xp > 0 || result.cash > 0)) {
+      showToast(`Claimed +${result.xp} XP · +$${result.cash.toFixed(2)}`, 'success');
+    } else {
+      showToast('Challenge not completed yet', 'info');
     }
   };
 
   return (
     <SafeAreaView style={s.root} edges={['top']}>
+      <Toast
+        message={toastMessage}
+        visible={toastVisible}
+        onHide={() => setToastVisible(false)}
+        type={toastType}
+      />
       <View style={s.header}>
         <TouchableOpacity style={s.backBtn} onPress={() => safeBack('/provider/driver-dashboard')}>
           <Icon name="chevron-back" size={20} color={Colors.textPrimary} />
@@ -157,7 +147,7 @@ export default function DriverGrowthScreen() {
       <LinearGradient colors={['#00695C', '#80CBC4']} style={s.tierHero}>
         <View style={s.tierTop}>
           <Text style={s.tierLabel}>{tierInfo.tier.toUpperCase()}</Text>
-          <Text style={s.tierXp}>{driver.xp} XP</Text>
+          <Text style={s.tierXp}>{driverProfile.xp} XP</Text>
         </View>
         <View style={s.tierTrack}>
           <View style={[s.tierFill, { width: `${tierInfo.progressPercent}%` }]} />
@@ -181,19 +171,19 @@ export default function DriverGrowthScreen() {
 
       <View style={s.statsRow}>
         <View style={s.statCard}>
-          <Text style={s.statValue}>{driver.totalRides}</Text>
+          <Text style={s.statValue}>{driverProfile.totalRides}</Text>
           <Text style={s.statLabel}>Total Rides</Text>
         </View>
         <View style={s.statCard}>
-          <Text style={s.statValue}>${driver.totalEarnings}</Text>
+          <Text style={s.statValue}>${driverProfile.totalEarnings}</Text>
           <Text style={s.statLabel}>Earnings</Text>
         </View>
         <View style={s.statCard}>
-          <Text style={s.statValue}>{driver.rating}</Text>
+          <Text style={s.statValue}>{driverProfile.rating}</Text>
           <Text style={s.statLabel}>Rating</Text>
         </View>
         <View style={s.statCard}>
-          <Text style={s.statValue}>{driver.streakDays}d</Text>
+          <Text style={s.statValue}>{driverProfile.streakDays}d</Text>
           <Text style={s.statLabel}>Streak</Text>
         </View>
       </View>
@@ -225,13 +215,13 @@ export default function DriverGrowthScreen() {
         {activeTab === 'overview' && (
           <>
             <View style={s.section}>
-              <Text style={s.sectionTitle}>Badges ({driver.badges.length})</Text>
+              <Text style={s.sectionTitle}>Badges ({driverProfile.badges.length})</Text>
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={{ gap: Spacing.s }}
               >
-                {driver.badges.map((b) => (
+                {driverProfile.badges.map((b) => (
                   <View key={b.badgeId} style={s.badgeCard}>
                     <View style={s.badgeIconWrap}>
                       <Icon name="ribbon" size={24} color={Colors.star} />
@@ -252,7 +242,7 @@ export default function DriverGrowthScreen() {
                   <View
                     style={[
                       s.milestoneFill,
-                      { width: `${((driver.totalRides % 10) / 10) * 100}%` },
+                      { width: `${((driverProfile.totalRides % 10) / 10) * 100}%` },
                     ]}
                   />
                 </View>
@@ -263,7 +253,7 @@ export default function DriverGrowthScreen() {
                   <View
                     style={[
                       s.milestoneFill,
-                      { width: `${((driver.totalEarnings % 100) / 100) * 100}%` },
+                      { width: `${((driverProfile.totalEarnings % 100) / 100) * 100}%` },
                     ]}
                   />
                 </View>
@@ -288,7 +278,7 @@ export default function DriverGrowthScreen() {
 
         {activeTab === 'challenges' && (
           <>
-            {challenges.map((c) => (
+            {driverChallenges.map((c) => (
               <View key={c.challengeId} style={s.challengeCard}>
                 <View style={s.challengeTop}>
                   <Text style={s.challengeTitle}>{c.title}</Text>
@@ -349,7 +339,7 @@ export default function DriverGrowthScreen() {
             {leaderboard.map((entry, i) => (
               <View
                 key={entry.driverId}
-                style={[s.leaderRow, entry.driverId === driver.driverId && s.leaderRowMine]}
+                style={[s.leaderRow, entry.driverId === driverProfile.driverId && s.leaderRowMine]}
               >
                 <Text style={[s.leaderRank, i < 3 && s.leaderRankTop]}>
                   {entry.rank <= 3 ? ['🥇', '🥈', '🥉'][entry.rank - 1] : `#${entry.rank}`}

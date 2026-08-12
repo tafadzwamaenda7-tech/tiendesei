@@ -20,6 +20,11 @@ const CATEGORY_ICON_MAP: Record<string, string> = {
   Care: 'person',
   Technical: 'construct',
   Other: 'construct',
+  Cleaning: 'brush',
+  Logistics: 'bicycle',
+  Trade: 'hammer',
+  Shopping: 'cart',
+  Outdoor: 'leaf',
 };
 
 function getCategoryIcon(category: string): string {

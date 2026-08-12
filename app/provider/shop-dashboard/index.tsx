@@ -10,56 +10,23 @@ import { SkeletonLoader, SkeletonCard } from '../../../src/components/SkeletonLo
 import { Button } from '../../../src/components/Button';
 import { StatusBadge } from '../../../src/components/Badge';
 import Colors, { SemanticColors } from '../../../src/theme/colors';
-import { useApp } from '../../../src/store/AppContext';
+import { useApp, ACTIVE_ORDER_STATUSES } from '../../../src/store/AppContext';
 import { RoleSwitcher } from '../../../src/components/RoleSwitcher';
+import type { OrderHistoryEntry, OrderLifecycleStatus } from '../../../src/store/AppContext';
 
-const activeOrders = [
-  {
-    id: '#ORD-1042',
-    customer: 'Tendai M.',
-    items: 'iPhone 15 Pro x1, Case x1',
-    total: '$1,299',
-    status: 'Pending',
-  },
-  {
-    id: '#ORD-1041',
-    customer: 'Chiedza K.',
-    items: 'Samsung TV 55"',
-    total: '$899',
-    status: 'Pending',
-  },
-  {
-    id: '#ORD-1040',
-    customer: 'Farai N.',
-    items: 'AirPods Pro x2',
-    total: '$498',
-    status: 'Processing',
-  },
-];
+const SHOP_NEXT_STATUS: Record<string, OrderLifecycleStatus> = {
+  pending: 'processing',
+  processing: 'in_transit',
+  in_transit: 'out_for_delivery',
+  out_for_delivery: 'completed',
+};
 
-const recentOrders = [
-  {
-    id: '#ORD-1039',
-    customer: 'Grace N.',
-    total: '$249',
-    status: 'Completed',
-    date: 'Today, 11:42 AM',
-  },
-  {
-    id: '#ORD-1038',
-    customer: 'James K.',
-    total: '$1,099',
-    status: 'Completed',
-    date: 'Today, 10:15 AM',
-  },
-  {
-    id: '#ORD-1037',
-    customer: 'Rudo M.',
-    total: '$89',
-    status: 'Completed',
-    date: 'Yesterday, 4:30 PM',
-  },
-];
+const SHOP_ACTION_LABEL: Record<string, string> = {
+  pending: 'Accept',
+  processing: 'Mark Ready',
+  in_transit: 'Dispatch',
+  out_for_delivery: 'Complete',
+};
 
 const quickActions = [
   {
@@ -88,11 +55,40 @@ const lowStockItems = [
   { name: 'Nintendo Switch', stock: 2 },
 ];
 
+function parseAmount(amount: string): number {
+  const n = parseFloat(amount.replace(/[^0-9.]/g, ''));
+  return Number.isFinite(n) ? n : 0;
+}
+
+function startOfDay(d: Date): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
 export default function ShopDashboard() {
   const router = useRouter();
   const safeBack = useSafeBack();
-  const { user } = useApp();
+  const { user, orderHistory, updateOrderStatus, releaseOrderEscrow } = useApp();
   const [loading, setLoading] = useState(true);
+
+  const shopOrders = orderHistory.filter((o) => o.mode === 'shop');
+  const activeOrders = shopOrders
+    .filter((o) => ACTIVE_ORDER_STATUSES.includes(o.status))
+    .slice(0, 3);
+  const recentOrders = shopOrders.slice(0, 5);
+
+  const completedShop = shopOrders.filter((o) => o.status === 'completed');
+  const now = startOfDay(new Date());
+  const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const sumSince = (boundary: Date) =>
+    completedShop.reduce((sum, o) => {
+      const at = new Date(o.placedAt);
+      if (isNaN(at.getTime()) || at < boundary) return sum;
+      return sum + parseAmount(o.amount);
+    }, 0);
+  const revenueToday = sumSince(now);
+  const revenueWeek = sumSince(weekStart);
+  const revenueMonth = sumSince(monthStart);
 
   useEffect(() => {
     const timer = setTimeout(() => setLoading(false), 600);
@@ -165,21 +161,21 @@ export default function ShopDashboard() {
               <View style={[s.statIconCircle, { backgroundColor: Colors.successLight }]}>
                 <Icon name="cash" size={18} color={Colors.success} />
               </View>
-              <Text style={s.statAmount}>$3,450</Text>
+              <Text style={s.statAmount}>${revenueToday.toFixed(0)}</Text>
               <Text style={s.statLabel}>Today</Text>
             </View>
             <View style={s.statCard}>
               <View style={[s.statIconCircle, { backgroundColor: Colors.infoLight }]}>
                 <Icon name="trending-up" size={18} color={Colors.info} />
               </View>
-              <Text style={s.statAmount}>$18,200</Text>
+              <Text style={s.statAmount}>${revenueWeek.toFixed(0)}</Text>
               <Text style={s.statLabel}>This Week</Text>
             </View>
             <View style={s.statCard}>
               <View style={[s.statIconCircle, { backgroundColor: Colors.primarySurface }]}>
                 <Icon name="calendar" size={18} color={Colors.primary} />
               </View>
-              <Text style={s.statAmount}>$72,400</Text>
+              <Text style={s.statAmount}>${revenueMonth.toFixed(0)}</Text>
               <Text style={s.statLabel}>This Month</Text>
             </View>
           </View>
@@ -249,53 +245,73 @@ export default function ShopDashboard() {
               <Text style={s.seeAll}>See All</Text>
             </TouchableOpacity>
           </View>
-          {activeOrders.map((order, i) => (
-            <View key={i} style={s.card}>
-              <View style={[s.cardAccent, { backgroundColor: SemanticColors.shop }]} />
-              <View style={s.orderTop}>
-                <View>
-                  <Text style={s.orderId}>{order.id}</Text>
-                  <Text style={s.orderCustomer}>{order.customer}</Text>
-                </View>
-                <StatusBadge status={order.status} />
-              </View>
-              <Text style={s.orderItems}>{order.items}</Text>
-              <View style={s.orderBottom}>
-                <Text style={s.orderTotal}>{order.total}</Text>
-                <Button
-                  title="Fulfill"
-                  variant="primary"
-                  size="small"
-                  fullWidth={false}
-                  onPress={() => router.push('/provider/shop-dashboard/orders' as any)}
-                />
-              </View>
+          {activeOrders.length === 0 ? (
+            <View style={[s.card, s.emptyState]}>
+              <Icon name="bag-handle-outline" size={48} color={Colors.textTertiary} />
+              <Text style={s.emptyTitle}>No Active Orders</Text>
+              <Text style={s.emptySubtitle}>Orders placed through the shop will appear here.</Text>
             </View>
-          ))}
+          ) : (
+            activeOrders.map((order) => (
+              <View key={order.id} style={s.card}>
+                <View style={[s.cardAccent, { backgroundColor: SemanticColors.shop }]} />
+                <View style={s.orderTop}>
+                  <View>
+                    <Text style={s.orderId}>{order.id}</Text>
+                    <Text style={s.orderCustomer}>{order.title}</Text>
+                  </View>
+                  <StatusBadge status={order.status} />
+                </View>
+                <Text style={s.orderItems}>{order.provider}</Text>
+                <View style={s.orderBottom}>
+                  <Text style={s.orderTotal}>{order.amount}</Text>
+                  <Button
+                    title={SHOP_ACTION_LABEL[order.status] ?? 'Fulfill'}
+                    variant="primary"
+                    size="small"
+                    fullWidth={false}
+                    onPress={() => {
+                      const next = SHOP_NEXT_STATUS[order.status] ?? 'completed';
+                      updateOrderStatus(order.id, next);
+                      if (next === 'in_transit') releaseOrderEscrow(order.id);
+                    }}
+                  />
+                </View>
+              </View>
+            ))
+          )}
         </View>
 
         <View style={s.section}>
           <View style={s.sectionHeader}>
             <Text style={s.sectionTitle}>Recent Orders</Text>
           </View>
-          <View style={s.card}>
-            {recentOrders.map((order, i) => (
-              <View
-                key={i}
-                style={[s.historyRow, i < recentOrders.length - 1 && s.historyRowBorder]}
-              >
-                <View style={s.historyLeft}>
-                  <Text style={s.historyId}>{order.id}</Text>
-                  <Text style={s.historyCustomer}>{order.customer}</Text>
-                  <Text style={s.historyDate}>{order.date}</Text>
+          {recentOrders.length === 0 ? (
+            <View style={[s.card, s.emptyState]}>
+              <Icon name="receipt-outline" size={48} color={Colors.textTertiary} />
+              <Text style={s.emptyTitle}>No Orders Yet</Text>
+              <Text style={s.emptySubtitle}>Completed and recent orders will show here.</Text>
+            </View>
+          ) : (
+            <View style={s.card}>
+              {recentOrders.map((order, i) => (
+                <View
+                  key={order.id}
+                  style={[s.historyRow, i < recentOrders.length - 1 && s.historyRowBorder]}
+                >
+                  <View style={s.historyLeft}>
+                    <Text style={s.historyId}>{order.id}</Text>
+                    <Text style={s.historyCustomer}>{order.title}</Text>
+                    <Text style={s.historyDate}>{order.date}</Text>
+                  </View>
+                  <View style={s.historyRight}>
+                    <Text style={s.historyTotal}>{order.amount}</Text>
+                    <StatusBadge status={order.status} />
+                  </View>
                 </View>
-                <View style={s.historyRight}>
-                  <Text style={s.historyTotal}>{order.total}</Text>
-                  <StatusBadge status={order.status} />
-                </View>
-              </View>
-            ))}
-          </View>
+              ))}
+            </View>
+          )}
         </View>
 
         <View style={s.bottomSpacer} />
@@ -564,6 +580,24 @@ const s = StyleSheet.create({
     ...Typography.footnote,
     color: Colors.textPrimary,
     fontWeight: '600',
+  },
+  emptyState: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: Spacing.xl * 2,
+    gap: Spacing.s,
+  },
+  emptyTitle: {
+    ...Typography.title3,
+    color: Colors.textPrimary,
+    marginTop: Spacing.s,
+    fontWeight: '600',
+  },
+  emptySubtitle: {
+    ...Typography.body,
+    color: Colors.textSecondary,
+    textAlign: 'center',
+    paddingHorizontal: Spacing.l,
   },
   bottomSpacer: {
     height: 100,

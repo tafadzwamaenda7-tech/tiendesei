@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { View, Animated, StyleSheet } from 'react-native';
 import { Colors } from '../theme/colors';
 import { BorderRadius } from '../theme/spacing';
+import { USE_NATIVE_DRIVER } from '../../src/utils/animations';
 
 interface SkeletonProps {
   width?: number | string;
@@ -21,8 +22,16 @@ export function SkeletonLoader({
   useEffect(() => {
     const animation = Animated.loop(
       Animated.sequence([
-        Animated.timing(opacity, { toValue: 0.7, duration: 800, useNativeDriver: true }),
-        Animated.timing(opacity, { toValue: 0.3, duration: 800, useNativeDriver: true }),
+        Animated.timing(opacity, {
+          toValue: 0.7,
+          duration: 800,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+        Animated.timing(opacity, {
+          toValue: 0.3,
+          duration: 800,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
       ])
     );
     animation.start();

@@ -10,11 +10,11 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeBack } from '../../src/utils/navigation';
+import { useApp } from '../../src/store/AppContext';
 import { Colors, SemanticColors } from '../../src/theme/colors';
 import { Typography } from '../../src/theme/typography';
 import { Spacing, BorderRadius, Shadow } from '../../src/theme/spacing';
 import { Icon } from '../../src/components/Icon';
-import { Button } from '../../src/components/Button';
 import { SkeletonLoader } from '../../src/components/SkeletonLoader';
 
 const AISLES = [
@@ -91,52 +91,46 @@ const STORES = [
   { id: 's3', name: 'Food Lovers — Borrowdale', rating: 4.7, eta: '30-45 min', fee: 2.0 },
 ];
 
-const DELIVERY_SLOTS = [
-  { day: 'Today', slots: ['4:00 PM', '6:00 PM', '8:00 PM'] },
-  { day: 'Tomorrow', slots: ['8:00 AM', '10:00 AM', '12:00 PM', '2:00 PM', '4:00 PM'] },
-  { day: 'Wed 30', slots: ['8:00 AM', '10:00 AM', '12:00 PM'] },
-];
-
 const SUB_OPTIONS = ['Let store choose', 'Contact me first', 'No substitutions'];
+
+const GROCERY_PREFIX = 'gro_';
 
 export default function GroceryScreen() {
   const router = useRouter();
   const safeBack = useSafeBack();
+  const { cart, addToCart, decrementQuantity, cartSubtotalUsd } = useApp();
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'shop' | 'cart'>('shop');
   const [selectedAisle, setSelectedAisle] = useState<string>('produce');
+  const [search, setSearch] = useState('');
+  const [substitution, setSubstitution] = useState('Contact me first');
+  const [selectedStore, setSelectedStore] = useState('s2');
 
   useEffect(() => {
     const timer = setTimeout(() => setLoading(false), 600);
     return () => clearTimeout(timer);
   }, []);
-  const [search, setSearch] = useState('');
-  const [substitution, setSubstitution] = useState('Contact me first');
-  const [selectedStore, setSelectedStore] = useState('s2');
-  const [selectedSlot, setSelectedSlot] = useState('4:00 PM');
-  const [selectedDay, setSelectedDay] = useState('Today');
-  const [cart, setCart] = useState<Record<string, number>>({});
-  const [showDelivery, setShowDelivery] = useState(false);
 
   const currentProducts = PRODUCTS[selectedAisle] || [];
-  const cartCount = Object.values(cart).reduce((s, v) => s + v, 0);
-  const cartTotal = Object.entries(cart).reduce((s, [id, qty]) => {
-    const product = Object.values(PRODUCTS)
-      .flat()
-      .find((p) => p.id === id);
-    return s + (product?.price || 0) * qty;
-  }, 0);
+  const store = STORES.find((s) => s.id === selectedStore);
+  const cartCount = cart.reduce((sum, i) => sum + i.qty, 0);
 
-  const handleQty = (productId: string, delta: number) => {
-    setCart((prev) => {
-      const current = prev[productId] || 0;
-      const next = current + delta;
-      if (next <= 0) {
-        const { [productId]: _, ...rest } = prev;
-        return rest;
-      }
-      return { ...prev, [productId]: next };
-    });
+  const itemId = (productId: string) => `${GROCERY_PREFIX}${productId}`;
+
+  const qtyFor = (productId: string) => cart.find((i) => i.id === itemId(productId))?.qty ?? 0;
+
+  const handleQty = (product: { id: string; name: string; price: number }, delta: number) => {
+    if (delta > 0) {
+      addToCart({
+        id: itemId(product.id),
+        name: product.name,
+        qty: 1,
+        price: { usd: product.price, zig: 0 },
+        mode: 'shop',
+        vendor: store?.name ?? 'Grocery Store',
+      });
+    } else {
+      decrementQuantity(itemId(product.id), undefined);
+    }
   };
 
   if (loading) {
@@ -187,273 +181,176 @@ export default function GroceryScreen() {
           </TouchableOpacity>
         </View>
 
-        <View style={s.storeSelector}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={s.storeScroll}
+        >
+          {STORES.map((store) => (
+            <TouchableOpacity
+              key={store.id}
+              style={[s.storeChip, selectedStore === store.id && s.storeChipActive]}
+              onPress={() => setSelectedStore(store.id)}
+              activeOpacity={0.7}
+            >
+              <Text style={[s.storeName, selectedStore === store.id && s.storeNameActive]}>
+                {store.name}
+              </Text>
+              <View style={s.storeMeta}>
+                <Icon name="star" size={12} color={Colors.star} />
+                <Text style={s.storeMetaText}>{store.rating}</Text>
+                <Icon
+                  name="ellipse"
+                  size={5}
+                  color={Colors.textTertiary}
+                  style={{ marginHorizontal: 4 }}
+                />
+                <Text style={s.storeMetaText}>{store.eta}</Text>
+              </View>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+
+        <View style={s.searchWrap}>
+          <Icon name="search" size={18} color={Colors.textTertiary} />
+          <TextInput
+            style={s.searchInput}
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Search grocery items..."
+            placeholderTextColor={Colors.textTertiary}
+          />
+          <Icon name="options-outline" size={18} color={Colors.textTertiary} />
+        </View>
+
+        <View style={s.aislesRow}>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={s.storeScroll}
+            contentContainerStyle={s.aislesScroll}
           >
-            {STORES.map((store) => (
+            {AISLES.map((aisle) => (
               <TouchableOpacity
-                key={store.id}
-                style={[s.storeChip, selectedStore === store.id && s.storeChipActive]}
-                onPress={() => setSelectedStore(store.id)}
+                key={aisle.id}
+                style={[s.aisleChip, selectedAisle === aisle.id && s.aisleChipActive]}
+                onPress={() => setSelectedAisle(aisle.id)}
                 activeOpacity={0.7}
               >
-                <Text style={[s.storeName, selectedStore === store.id && s.storeNameActive]}>
-                  {store.name}
+                <Icon
+                  name={aisle.icon}
+                  size={16}
+                  color={selectedAisle === aisle.id ? Colors.white : aisle.color}
+                />
+                <Text style={[s.aisleLabel, selectedAisle === aisle.id && s.aisleLabelActive]}>
+                  {aisle.label}
                 </Text>
-                <View style={s.storeMeta}>
-                  <Icon name="star" size={12} color={Colors.star} />
-                  <Text style={s.storeMetaText}>{store.rating}</Text>
-                  <Icon
-                    name="ellipse"
-                    size={5}
-                    color={Colors.textTertiary}
-                    style={{ marginHorizontal: 4 }}
-                  />
-                  <Text style={s.storeMetaText}>{store.eta}</Text>
-                </View>
+                <Text style={[s.aisleCount, selectedAisle === aisle.id && s.aisleCountActive]}>
+                  {aisle.count}
+                </Text>
               </TouchableOpacity>
             ))}
           </ScrollView>
         </View>
 
-        {!showDelivery ? (
-          <>
-            <View style={s.searchWrap}>
-              <Icon name="search" size={18} color={Colors.textTertiary} />
-              <TextInput
-                style={s.searchInput}
-                value={search}
-                onChangeText={setSearch}
-                placeholder="Search grocery items..."
-                placeholderTextColor={Colors.textTertiary}
-              />
-              <Icon name="options-outline" size={18} color={Colors.textTertiary} />
-            </View>
-
-            <View style={s.aislesRow}>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={s.aislesScroll}
-              >
-                {AISLES.map((aisle) => (
-                  <TouchableOpacity
-                    key={aisle.id}
-                    style={[s.aisleChip, selectedAisle === aisle.id && s.aisleChipActive]}
-                    onPress={() => setSelectedAisle(aisle.id)}
-                    activeOpacity={0.7}
-                  >
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.scrollContent}>
+          <View style={s.productsGrid}>
+            {currentProducts.map((product) => {
+              const qty = qtyFor(product.id);
+              return (
+                <View
+                  key={product.id}
+                  style={[s.productCard, !product.inStock && s.productOutOfStock]}
+                >
+                  <View style={s.productImagePlaceholder}>
                     <Icon
-                      name={aisle.icon}
-                      size={16}
-                      color={selectedAisle === aisle.id ? Colors.white : aisle.color}
+                      name={
+                        selectedAisle === 'produce'
+                          ? 'leaf'
+                          : selectedAisle === 'dairy'
+                            ? 'water'
+                            : 'nutrition'
+                      }
+                      size={28}
+                      color={Colors.textMuted}
                     />
-                    <Text style={[s.aisleLabel, selectedAisle === aisle.id && s.aisleLabelActive]}>
-                      {aisle.label}
-                    </Text>
-                    <Text style={[s.aisleCount, selectedAisle === aisle.id && s.aisleCountActive]}>
-                      {aisle.count}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            </View>
-
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={s.scrollContent}
-            >
-              <View style={s.productsGrid}>
-                {currentProducts.map((product) => {
-                  const qty = cart[product.id] || 0;
-                  return (
-                    <View
-                      key={product.id}
-                      style={[s.productCard, !product.inStock && s.productOutOfStock]}
-                    >
-                      <View style={s.productImagePlaceholder}>
-                        <Icon
-                          name={
-                            selectedAisle === 'produce'
-                              ? 'leaf'
-                              : selectedAisle === 'dairy'
-                                ? 'water'
-                                : 'nutrition'
-                          }
-                          size={28}
-                          color={Colors.textMuted}
-                        />
-                        {!product.inStock && (
-                          <View style={s.outOfStockOverlay}>
-                            <Text style={s.outOfStockText}>Out</Text>
-                          </View>
-                        )}
+                    {!product.inStock && (
+                      <View style={s.outOfStockOverlay}>
+                        <Text style={s.outOfStockText}>Out</Text>
                       </View>
-                      <Text style={s.productName}>{product.name}</Text>
-                      <Text style={s.productPrice}>${product.price.toFixed(2)}</Text>
-                      <Text style={s.productUnit}>{product.unit}</Text>
-                      {product.inStock &&
-                        (qty > 0 ? (
-                          <View style={s.qtyRow}>
-                            <TouchableOpacity
-                              style={s.qtyBtn}
-                              onPress={() => handleQty(product.id, -1)}
-                              activeOpacity={0.7}
-                            >
-                              <Icon name="remove" size={14} color={Colors.primary} />
-                            </TouchableOpacity>
-                            <Text style={s.qtyValue}>{qty}</Text>
-                            <TouchableOpacity
-                              style={s.qtyBtn}
-                              onPress={() => handleQty(product.id, 1)}
-                              activeOpacity={0.7}
-                            >
-                              <Icon name="add" size={14} color={Colors.primary} />
-                            </TouchableOpacity>
-                          </View>
-                        ) : (
-                          <TouchableOpacity
-                            style={s.addBtn}
-                            onPress={() => handleQty(product.id, 1)}
-                            activeOpacity={0.7}
-                          >
-                            <Text style={s.addBtnText}>Add</Text>
-                          </TouchableOpacity>
-                        ))}
-                    </View>
-                  );
-                })}
-              </View>
-
-              <View style={s.section}>
-                <Text style={s.sectionTitle}>Substitutions</Text>
-                <Text style={s.sectionDesc}>If an item is out of stock:</Text>
-                <View style={s.subOptions}>
-                  {SUB_OPTIONS.map((opt) => (
-                    <TouchableOpacity
-                      key={opt}
-                      style={[s.subChip, substitution === opt && s.subChipActive]}
-                      onPress={() => setSubstitution(opt)}
-                      activeOpacity={0.7}
-                    >
-                      <Text style={[s.subChipText, substitution === opt && s.subChipTextActive]}>
-                        {opt}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              </View>
-
-              <View style={{ height: Spacing.xxl }} />
-            </ScrollView>
-          </>
-        ) : (
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.scrollContent}>
-            <View style={s.section}>
-              <Text style={s.sectionTitle}>Choose Delivery Slot</Text>
-              {DELIVERY_SLOTS.map((d) => (
-                <View key={d.day} style={s.daySection}>
-                  <Text style={s.dayLabel}>{d.day}</Text>
-                  <View style={s.slotsRow}>
-                    {d.slots.map((slot) => (
+                    )}
+                  </View>
+                  <Text style={s.productName}>{product.name}</Text>
+                  <Text style={s.productPrice}>${product.price.toFixed(2)}</Text>
+                  <Text style={s.productUnit}>{product.unit}</Text>
+                  {product.inStock &&
+                    (qty > 0 ? (
+                      <View style={s.qtyRow}>
+                        <TouchableOpacity
+                          style={s.qtyBtn}
+                          onPress={() => handleQty(product, -1)}
+                          activeOpacity={0.7}
+                        >
+                          <Icon name="remove" size={14} color={Colors.primary} />
+                        </TouchableOpacity>
+                        <Text style={s.qtyValue}>{qty}</Text>
+                        <TouchableOpacity
+                          style={s.qtyBtn}
+                          onPress={() => handleQty(product, 1)}
+                          activeOpacity={0.7}
+                        >
+                          <Icon name="add" size={14} color={Colors.primary} />
+                        </TouchableOpacity>
+                      </View>
+                    ) : (
                       <TouchableOpacity
-                        key={slot}
-                        style={[
-                          s.slotChip,
-                          selectedDay === d.day && selectedSlot === slot && s.slotChipActive,
-                        ]}
-                        onPress={() => {
-                          setSelectedDay(d.day);
-                          setSelectedSlot(slot);
-                        }}
+                        style={s.addBtn}
+                        onPress={() => handleQty(product, 1)}
                         activeOpacity={0.7}
                       >
-                        <Text
-                          style={[
-                            s.slotText,
-                            selectedDay === d.day && selectedSlot === slot && s.slotTextActive,
-                          ]}
-                        >
-                          {slot}
-                        </Text>
+                        <Text style={s.addBtnText}>Add</Text>
                       </TouchableOpacity>
                     ))}
-                  </View>
                 </View>
+              );
+            })}
+          </View>
+
+          <View style={s.section}>
+            <Text style={s.sectionTitle}>Substitutions</Text>
+            <Text style={s.sectionDesc}>If an item is out of stock:</Text>
+            <View style={s.subOptions}>
+              {SUB_OPTIONS.map((opt) => (
+                <TouchableOpacity
+                  key={opt}
+                  style={[s.subChip, substitution === opt && s.subChipActive]}
+                  onPress={() => setSubstitution(opt)}
+                  activeOpacity={0.7}
+                >
+                  <Text style={[s.subChipText, substitution === opt && s.subChipTextActive]}>
+                    {opt}
+                  </Text>
+                </TouchableOpacity>
               ))}
             </View>
+          </View>
 
-            <View style={s.section}>
-              <Text style={s.sectionTitle}>Order Summary</Text>
-              <View style={s.summaryCard}>
-                {Object.entries(cart).map(([id, qty]) => {
-                  const product = Object.values(PRODUCTS)
-                    .flat()
-                    .find((p) => p.id === id);
-                  if (!product) return null;
-                  return (
-                    <View key={id} style={s.summaryItem}>
-                      <Text style={s.summaryItemName}>
-                        {product.name} × {qty}
-                      </Text>
-                      <Text style={s.summaryItemPrice}>${(product.price * qty).toFixed(2)}</Text>
-                    </View>
-                  );
-                })}
-                <View style={s.divider} />
-                <View style={s.summaryRow}>
-                  <Text style={s.summaryLabel}>Subtotal</Text>
-                  <Text style={s.summaryValue}>${cartTotal.toFixed(2)}</Text>
-                </View>
-                <View style={s.summaryRow}>
-                  <Text style={s.summaryLabel}>Delivery Fee</Text>
-                  <Text style={s.summaryValue}>
-                    ${(STORES.find((s) => s.id === selectedStore)?.fee || 0).toFixed(2)}
-                  </Text>
-                </View>
-                <View style={s.divider} />
-                <View style={s.summaryRow}>
-                  <Text style={s.totalLabel}>Total</Text>
-                  <Text style={s.totalValue}>
-                    $
-                    {(cartTotal + (STORES.find((s) => s.id === selectedStore)?.fee || 0)).toFixed(
-                      2
-                    )}
-                  </Text>
-                </View>
-              </View>
-            </View>
+          <View style={{ height: Spacing.xxl }} />
+        </ScrollView>
 
-            <View style={s.section}>
-              <Button title="Place Order" onPress={() => {}} variant="primary" />
-            </View>
-            <View style={s.section}>
-              <Button
-                title="Back to Shopping"
-                onPress={() => setShowDelivery(false)}
-                variant="ghost"
-              />
-            </View>
-          </ScrollView>
-        )}
-
-        {!showDelivery && cartCount > 0 && (
+        {cartCount > 0 && (
           <View style={s.cartBar}>
             <View style={s.cartBarInfo}>
               <Text style={s.cartBarCount}>
                 {cartCount} item{cartCount > 1 ? 's' : ''}
               </Text>
-              <Text style={s.cartBarTotal}>${cartTotal.toFixed(2)}</Text>
+              <Text style={s.cartBarTotal}>${cartSubtotalUsd.toFixed(2)}</Text>
             </View>
             <TouchableOpacity
               style={s.cartBarBtn}
-              onPress={() => setShowDelivery(true)}
+              onPress={() => router.push('/cart')}
               activeOpacity={0.7}
             >
-              <Text style={s.cartBarBtnText}>Choose Delivery Slot</Text>
+              <Text style={s.cartBarBtnText}>View Cart</Text>
               <Icon name="arrow-forward" size={16} color={Colors.white} />
             </TouchableOpacity>
           </View>
@@ -485,13 +382,7 @@ const s = StyleSheet.create({
     justifyContent: 'center',
   },
   headerTitle: { ...Typography.title3 },
-  storeSelector: {
-    backgroundColor: Colors.surface,
-    paddingVertical: Spacing.s,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
-  },
-  storeScroll: { paddingHorizontal: Spacing.l, gap: Spacing.s },
+  storeScroll: { paddingHorizontal: Spacing.l, gap: Spacing.s, paddingVertical: Spacing.s },
   storeChip: {
     padding: Spacing.ms,
     borderRadius: BorderRadius.m,
@@ -626,46 +517,6 @@ const s = StyleSheet.create({
     textAlign: 'center',
   },
   subChipTextActive: { color: Colors.primary },
-  daySection: { marginBottom: Spacing.m },
-  dayLabel: {
-    ...Typography.subhead,
-    color: Colors.textPrimary,
-    fontWeight: '600',
-    marginBottom: Spacing.s,
-  },
-  slotsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.s },
-  slotChip: {
-    paddingHorizontal: Spacing.m,
-    paddingVertical: Spacing.s,
-    borderRadius: BorderRadius.m,
-    backgroundColor: Colors.surfaceSecondary,
-    borderWidth: 1,
-    borderColor: Colors.border,
-  },
-  slotChipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  slotText: { ...Typography.footnote, color: Colors.textSecondary, fontWeight: '500' },
-  slotTextActive: { color: Colors.white },
-  summaryCard: {
-    backgroundColor: Colors.surface,
-    borderRadius: BorderRadius.m,
-    padding: Spacing.m,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    ...Shadow.xs,
-  },
-  summaryItem: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: Spacing.s },
-  summaryItemName: { ...Typography.body, color: Colors.textPrimary, flex: 1 },
-  summaryItemPrice: { ...Typography.headline, color: Colors.textPrimary },
-  divider: { height: 1, backgroundColor: Colors.border, marginVertical: Spacing.s },
-  summaryRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: Spacing.xxs,
-  },
-  summaryLabel: { ...Typography.body, color: Colors.textTertiary },
-  summaryValue: { ...Typography.headline, color: Colors.textPrimary },
-  totalLabel: { ...Typography.headline, color: Colors.textPrimary },
-  totalValue: { ...Typography.title3, color: Colors.primary },
   cartBar: {
     position: 'absolute',
     bottom: 0,

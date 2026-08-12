@@ -10,13 +10,13 @@ import { Icon } from '../../../src/components/Icon';
 import { useApp } from '../../../src/store/AppContext';
 import { SkeletonLoader, SkeletonCard } from '../../../src/components/SkeletonLoader';
 
-type TaskStatus = 'en_route' | 'checked_in' | 'checked_out';
+type TrackingStatus = 'en_route' | 'checked_in' | 'checked_out';
 
 export default function ActiveTaskTrackingScreen() {
   const router = useRouter();
   const safeBack = useSafeBack();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { getErrandsTask, updateErrandsTask, completeErrandsTask } = useApp();
+  const { getErrandsTask, updateErrandsTask, completeErrandsTask, cancelErrandsTask } = useApp();
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -24,12 +24,19 @@ export default function ActiveTaskTrackingScreen() {
     return () => clearTimeout(timer);
   }, []);
 
-  const [localStatus, setLocalStatus] = useState<TaskStatus>('en_route');
   const [toast, setToast] = useState<string | null>(null);
 
   const task = getErrandsTask(id || '');
   const taskerName = task?.taskerName || 'Tasker';
   const taskerRating = task?.taskerRating || 0;
+
+  const statusOf = task?.status ?? 'accepted';
+  const trackingStatus: TrackingStatus =
+    statusOf === 'completed' || statusOf === 'cancelled'
+      ? 'checked_out'
+      : statusOf === 'checked_in' || statusOf === 'in_progress'
+        ? 'checked_in'
+        : 'en_route';
 
   const showToast = (message: string) => {
     setToast(message);
@@ -37,18 +44,30 @@ export default function ActiveTaskTrackingScreen() {
   };
 
   const handleCheckIn = () => {
-    setLocalStatus('checked_in');
     updateErrandsTask(id || '', { status: 'checked_in' });
     showToast('Checked in!');
   };
 
   const handleCheckOut = () => {
-    setLocalStatus('checked_out');
     completeErrandsTask(id || '');
     showToast('Checked out! Task completed');
     setTimeout(() => {
       router.push(`/errands/rate/${id}`);
     }, 1500);
+  };
+
+  const handleCancel = () => {
+    Alert.alert('Cancel Task', 'Are you sure you want to cancel this task?', [
+      { text: 'No', style: 'cancel' },
+      {
+        text: 'Yes, Cancel',
+        style: 'destructive',
+        onPress: () => {
+          cancelErrandsTask(id || '');
+          router.replace('/errands');
+        },
+      },
+    ]);
   };
 
   const statusSteps = [
@@ -58,8 +77,8 @@ export default function ActiveTaskTrackingScreen() {
   ];
 
   const getStepIndex = () => {
-    if (localStatus === 'en_route') return 0;
-    if (localStatus === 'checked_in') return 1;
+    if (trackingStatus === 'en_route') return 0;
+    if (trackingStatus === 'checked_in') return 1;
     return 2;
   };
 
@@ -146,11 +165,13 @@ export default function ActiveTaskTrackingScreen() {
           <Text style={s.statusLabel}>Current Status</Text>
           <View style={s.statusBadge}>
             <Text style={s.statusText}>
-              {localStatus === 'en_route'
+              {trackingStatus === 'en_route'
                 ? 'En Route'
-                : localStatus === 'checked_in'
+                : trackingStatus === 'checked_in'
                   ? 'Checked In'
-                  : 'Completed'}
+                  : statusOf === 'cancelled'
+                    ? 'Cancelled'
+                    : 'Completed'}
             </Text>
           </View>
 
@@ -171,14 +192,14 @@ export default function ActiveTaskTrackingScreen() {
           </View>
         </View>
 
-        {localStatus === 'en_route' && (
+        {trackingStatus === 'en_route' && (
           <TouchableOpacity style={s.checkInBtn} activeOpacity={0.85} onPress={handleCheckIn}>
             <Icon name="location" size={20} color={Colors.white} />
             <Text style={s.checkInText}>Check In</Text>
           </TouchableOpacity>
         )}
 
-        {localStatus === 'checked_in' && (
+        {trackingStatus === 'checked_in' && (
           <TouchableOpacity style={s.checkInBtn} activeOpacity={0.85} onPress={handleCheckOut}>
             <Icon name="checkmark" size={20} color={Colors.white} />
             <Text style={s.checkInText}>Check Out</Text>
@@ -195,7 +216,7 @@ export default function ActiveTaskTrackingScreen() {
             <Text style={s.chatText}>Chat</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={s.cancelBtn} activeOpacity={0.7}>
+          <TouchableOpacity style={s.cancelBtn} activeOpacity={0.7} onPress={handleCancel}>
             <Icon name="close" size={18} color={Colors.error} />
             <Text style={s.cancelText}>Cancel</Text>
           </TouchableOpacity>
